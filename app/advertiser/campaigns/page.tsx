@@ -58,7 +58,16 @@ const STATUS_CONFIG: Record<
     classes: "bg-rose-50 text-rose-700 ring-rose-600/20",
     dot: "bg-rose-500",
   },
+  REJECTED: {
+    label: "Refusée",
+    classes: "bg-rose-50 text-rose-700 ring-rose-600/20",
+    dot: "bg-rose-500",
+  },
 };
+
+function normalizeStatus(status: string) {
+  return status.trim().toUpperCase();
+}
 
 function formatDate(value: string) {
   const date = new Date(value);
@@ -75,7 +84,7 @@ function formatDate(value: string) {
 }
 
 function formatPrice(value: string | null) {
-  if (!value) {
+  if (value === null || value === "") {
     return "—";
   }
 
@@ -91,8 +100,9 @@ function formatPrice(value: string | null) {
 }
 
 function CampaignStatus({ status }: { status: string }) {
-  const config = STATUS_CONFIG[status] ?? {
-    label: status.replaceAll("_", " "),
+  const normalizedStatus = normalizeStatus(status);
+  const config = STATUS_CONFIG[normalizedStatus] ?? {
+    label: status.trim().replaceAll("_", " ") || "Statut inconnu",
     classes: "bg-slate-100 text-slate-700 ring-slate-600/10",
     dot: "bg-slate-400",
   };
@@ -167,15 +177,18 @@ export default function CampaignsPage() {
     setDeletingId(id);
 
     try {
-      const response = await fetch(`/api/campaigns/${id}`, {
-        method: "DELETE",
-      });
+      const response = await fetch(
+        `/api/campaigns/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
 
       if (!response.ok) {
         throw new Error("La suppression a échoué.");
       }
 
-      setCampaigns((previous) => previous.filter((campaign) => campaign.id !== id));
+      setCampaigns((previous) =>
+        previous.filter((campaign) => campaign.id !== id),
+      );
     } catch {
       setDeleteError(
         "Impossible de supprimer cette campagne. Réessaie dans un instant.",
@@ -291,63 +304,76 @@ export default function CampaignsPage() {
       ) : (
         <>
           <div className="space-y-3 md:hidden">
-            {campaigns.map((campaign) => (
-              <article
-                key={campaign.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-              >
-                <div className="flex flex-col gap-3">
-                  <h2 className="break-words font-semibold text-slate-900">
-                    {campaign.name}
-                  </h2>
-                  <div>
-                    <CampaignStatus status={campaign.status} />
-                  </div>
-                </div>
+            {campaigns.map((campaign) => {
+              const status = normalizeStatus(campaign.status);
+              const hasReason =
+                (status === "CANCELLED" || status === "REJECTED") &&
+                campaign.rejectionReason;
 
-                {campaign.status === "CANCELLED" &&
-                  campaign.rejectionReason && (
+              return (
+                <article
+                  key={campaign.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                >
+                  <div className="flex flex-col gap-3">
+                    <h2 className="break-words font-semibold text-slate-900">
+                      {campaign.name}
+                    </h2>
+                    <div>
+                      <CampaignStatus status={campaign.status} />
+                    </div>
+                  </div>
+
+                  {hasReason && (
                     <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">
                       <span className="font-semibold">Motif :</span>{" "}
                       {campaign.rejectionReason}
                     </p>
                   )}
 
-                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
-                  <div>
-                    <p className="text-xs text-slate-400">Période</p>
-                    <p className="mt-1 text-sm font-medium text-slate-700">
-                      {formatDate(campaign.startDate)}
-                    </p>
-                    <p className="text-sm font-medium text-slate-700">
-                      au {formatDate(campaign.endDate)}
-                    </p>
+                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+                    <div>
+                      <p className="text-xs text-slate-400">Période</p>
+                      <p className="mt-1 text-sm font-medium text-slate-700">
+                        {formatDate(campaign.startDate)}
+                      </p>
+                      <p className="text-sm font-medium text-slate-700">
+                        au {formatDate(campaign.endDate)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400">Prix estimé</p>
+                      <p className="mt-1 text-sm font-semibold text-slate-800">
+                        {formatPrice(campaign.estimatedPrice)}
+                      </p>
+                    </div>
                   </div>
 
-                  <div>
-                    <p className="text-xs text-slate-400">Prix estimé</p>
-                    <p className="mt-1 text-sm font-semibold text-slate-800">
-                      {formatPrice(campaign.estimatedPrice)}
-                    </p>
-                  </div>
-                </div>
-
-                {campaign.status === "DRAFT" && (
-                  <div className="mt-4 border-t border-slate-100 pt-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => deleteCampaign(campaign.id)}
-                      disabled={deletingId === campaign.id}
-                      className="min-h-10 rounded-lg px-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                    <Link
+                      href={`/advertiser/campaigns/${encodeURIComponent(campaign.id)}`}
+                      className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-sky-700 transition hover:bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2"
                     >
-                      {deletingId === campaign.id
-                        ? "Suppression…"
-                        : "Supprimer"}
-                    </button>
+                      Voir les détails
+                    </Link>
+
+                    {status === "DRAFT" && (
+                      <button
+                        type="button"
+                        onClick={() => deleteCampaign(campaign.id)}
+                        disabled={deletingId === campaign.id}
+                        className="min-h-10 rounded-lg px-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {deletingId === campaign.id
+                          ? "Suppression…"
+                          : "Supprimer"}
+                      </button>
+                    )}
                   </div>
-                )}
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
 
           <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
@@ -373,51 +399,66 @@ export default function CampaignsPage() {
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {campaigns.map((campaign) => (
-                  <tr
-                    key={campaign.id}
-                    className="transition hover:bg-slate-50/80"
-                  >
-                    <td className="px-6 py-4 font-semibold text-slate-800">
-                      {campaign.name}
-                    </td>
+                {campaigns.map((campaign) => {
+                  const status = normalizeStatus(campaign.status);
+                  const hasReason =
+                    (status === "CANCELLED" || status === "REJECTED") &&
+                    campaign.rejectionReason;
 
-                    <td className="px-6 py-4">
-                      <CampaignStatus status={campaign.status} />
-                      {campaign.status === "CANCELLED" &&
-                        campaign.rejectionReason && (
+                  return (
+                    <tr
+                      key={campaign.id}
+                      className="transition hover:bg-slate-50/80"
+                    >
+                      <td className="px-6 py-4 font-semibold text-slate-800">
+                        {campaign.name}
+                      </td>
+
+                      <td className="px-6 py-4">
+                        <CampaignStatus status={campaign.status} />
+                        {hasReason && (
                           <p className="mt-2 max-w-xs text-xs leading-5 text-slate-500">
                             Motif : {campaign.rejectionReason}
                           </p>
                         )}
-                    </td>
+                      </td>
 
-                    <td className="whitespace-nowrap px-6 py-4 text-slate-600">
-                      {formatDate(campaign.startDate)}
-                      <span className="mx-2 text-slate-300">→</span>
-                      {formatDate(campaign.endDate)}
-                    </td>
+                      <td className="whitespace-nowrap px-6 py-4 text-slate-600">
+                        {formatDate(campaign.startDate)}
+                        <span className="mx-2 text-slate-300">→</span>
+                        {formatDate(campaign.endDate)}
+                      </td>
 
-                    <td className="whitespace-nowrap px-6 py-4 font-medium text-slate-700">
-                      {formatPrice(campaign.estimatedPrice)}
-                    </td>
+                      <td className="whitespace-nowrap px-6 py-4 font-medium text-slate-700">
+                        {formatPrice(campaign.estimatedPrice)}
+                      </td>
 
-                    <td className="px-6 py-4 text-right">
-                      {campaign.status === "DRAFT" && (
-                        <button
-                          type="button"
-                          onClick={() => deleteCampaign(campaign.id)}
-                          disabled={deletingId === campaign.id}
-                          className="min-h-9 rounded-lg px-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {deletingId === campaign.id
-                            ? "Suppression…"
-                            : "Supprimer"}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      <td className="px-6 py-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <Link
+                            href={`/advertiser/campaigns/${encodeURIComponent(campaign.id)}`}
+                            className="inline-flex min-h-9 items-center rounded-lg px-3 text-sm font-semibold text-sky-700 transition hover:bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2"
+                          >
+                            Détails
+                          </Link>
+
+                          {status === "DRAFT" && (
+                            <button
+                              type="button"
+                              onClick={() => deleteCampaign(campaign.id)}
+                              disabled={deletingId === campaign.id}
+                              className="min-h-9 rounded-lg px-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {deletingId === campaign.id
+                                ? "Suppression…"
+                                : "Supprimer"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
