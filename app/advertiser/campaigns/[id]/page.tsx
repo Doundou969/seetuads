@@ -4,22 +4,26 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+interface Screen {
+  id: string;
+  name: string;
+  screenCode: string;
+  status: string;
+}
+
+interface Media {
+  id: string;
+  name: string;
+  fileType: string;
+  durationSeconds: number | null;
+}
+
 interface CampaignScreen {
-  screen: {
-    id: string;
-    name: string;
-    screenCode: string;
-    status: string;
-  } | null;
+  screen: Screen | null;
 }
 
 interface CampaignMedia {
-  media: {
-    id: string;
-    name: string;
-    fileType: string;
-    durationSeconds: number | null;
-  } | null;
+  media: Media | null;
 }
 
 interface Campaign {
@@ -50,6 +54,14 @@ const STATUS_LABELS: Record<string, string> = {
   REJECTED: "Refusée",
 };
 
+const SCREEN_STATUS_LABELS: Record<string, string> = {
+  ONLINE: "En ligne",
+  ACTIVE: "Active",
+  OFFLINE: "Hors ligne",
+  INACTIVE: "Inactive",
+  MAINTENANCE: "En maintenance",
+};
+
 function normalize(value: string) {
   return value.trim().toUpperCase();
 }
@@ -76,6 +88,15 @@ function formatPrice(value: string | number | null | undefined) {
   return `${new Intl.NumberFormat("fr-FR", {
     maximumFractionDigits: 0,
   }).format(amount)} FCFA`;
+}
+
+function formatFileType(value: string) {
+  const type = value.trim().toLowerCase();
+
+  if (type === "video" || type.startsWith("video/")) return "Vidéo";
+  if (type === "image" || type.startsWith("image/")) return "Image";
+
+  return value.trim() || "Type inconnu";
 }
 
 function Detail({
@@ -194,11 +215,11 @@ export default function CampaignDetailPage() {
 
   const screens = (campaign.campaignScreens ?? [])
     .map((item) => item.screen)
-    .filter((screen) => screen !== null);
+    .filter((screen): screen is Screen => screen !== null);
 
   const mediaItems = (campaign.campaignMedia ?? [])
     .map((item) => item.media)
-    .filter((media) => media !== null);
+    .filter((media): media is Media => media !== null);
 
   const status = normalize(campaign.status);
   const statusLabel =
@@ -279,21 +300,30 @@ export default function CampaignDetailPage() {
             Aucun écran associé à cette campagne.
           </p>
         ) : (
-          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-            {screens.map((screen) => (
-              <li
-                key={screen!.id}
-                className="rounded-xl border border-slate-200 p-4"
-              >
-                <p className="font-semibold text-slate-900">{screen!.name}</p>
-                <p className="mt-1 text-sm text-slate-500">
-                  Code : {screen!.screenCode}
-                </p>
-                <p className="mt-1 text-sm text-slate-500">
-                  Statut : {screen!.status.replaceAll("_", " ")}
-                </p>
-              </li>
-            ))}
+          <ul className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2">
+            {screens.map((screen) => {
+              const screenStatus = normalize(screen.status);
+              const screenStatusLabel =
+                SCREEN_STATUS_LABELS[screenStatus] ??
+                screen.status.replaceAll("_", " ");
+
+              return (
+                <li
+                  key={screen.id}
+                  className="min-w-0 rounded-xl border border-slate-200 p-4"
+                >
+                  <p className="break-words font-semibold text-slate-900">
+                    {screen.name}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Code : {screen.screenCode}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Statut : {screenStatusLabel}
+                  </p>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -308,21 +338,21 @@ export default function CampaignDetailPage() {
             Aucun média associé à cette campagne.
           </p>
         ) : (
-          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          <ul className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2">
             {mediaItems.map((media) => (
               <li
-                key={media!.id}
-                className="rounded-xl border border-slate-200 p-4"
+                key={media.id}
+                className="min-w-0 overflow-hidden rounded-xl border border-slate-200 p-4"
               >
-                <p className="break-words font-semibold text-slate-900">
-                  {media!.name}
+                <p className="break-all font-semibold text-slate-900">
+                  {media.name}
                 </p>
                 <p className="mt-1 text-sm text-slate-500">
-                  {media!.fileType}
+                  {formatFileType(media.fileType)}
                 </p>
-                {media!.durationSeconds != null && (
+                {media.durationSeconds != null && (
                   <p className="mt-1 text-sm text-slate-500">
-                    Durée : {media!.durationSeconds} secondes
+                    Durée : {media.durationSeconds} secondes
                   </p>
                 )}
               </li>
