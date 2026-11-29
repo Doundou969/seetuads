@@ -51,6 +51,7 @@ export async function GET() {
         screenCode: screen.screenCode,
         name: screen.name,
         status: screen.status,
+        inventoryLoopSeconds: screen.inventoryLoopSeconds,
         location: screen.location
           ? { name: screen.location.name }
           : null,
@@ -82,10 +83,8 @@ export async function GET() {
     console.error("CAMPAIGN OPTIONS GET ERROR:", error);
 
     return NextResponse.json(
-      {
-        error: "Impossible de récupérer les options de campagne.",
-      },
-      { status: 403 }
+      { error: "Impossible de récupérer les options de campagne." },
+      { status: 403 },
     );
   }
 }
