@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -9,6 +10,7 @@ type Screen = {
   screenCode: string;
   name: string | null;
   status: string;
+  inventoryLoopSeconds: number;
   location: { name: string } | null;
   zone: { id: string; name: string } | null;
 };
@@ -35,6 +37,19 @@ type CampaignOptions = {
   screens: Screen[];
   pricingRules: PricingRule[];
   media: Media[];
+};
+
+type ScreenAvailability = {
+  reservedPeakSeconds: number;
+  availableSeconds: number;
+};
+
+type AvailabilityResponse = {
+  screens: Array<{
+    id: string;
+    reservedPeakSeconds: number | null;
+    availableSeconds: number | null;
+  }>;
 };
 
 type SubmitIntent = "DRAFT" | "SUBMIT";
@@ -106,6 +121,13 @@ export default function NewCampaignPage() {
   const [error, setError] = useState("");
   const [optionsRetry, setOptionsRetry] = useState(0);
 
+  const [availability, setAvailability] = useState<{
+    periodKey: string;
+    byScreen: Record<string, ScreenAvailability>;
+  } | null>(null);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
+
   const [form, setForm] = useState({
     name: "",
     objective: "",
@@ -126,7 +148,10 @@ export default function NewCampaignPage() {
         setLoadingOptions(true);
         setError("");
 
-        const response = await fetch("/api/advertiser/campaign-options");
+        const response = await fetch(
+          "/api/advertiser/campaign-options",
+          { cache: "no-store" },
+        );
         const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
@@ -172,8 +197,8 @@ export default function NewCampaignPage() {
   const numberOfDays = useMemo(() => {
     if (!form.startDate || !form.endDate) return 0;
 
-    const start = new Date(`${form.startDate}T00:00:00`);
-    const end = new Date(`${form.endDate}T00:00:00`);
+    const start = new Date(`${form.startDate}T00:00:00.000Z`);
+    const end = new Date(`${form.endDate}T00:00:00.000Z`);
 
     if (
       Number.isNaN(start.getTime()) ||
@@ -185,6 +210,105 @@ export default function NewCampaignPage() {
 
     return Math.floor((end.getTime() - start.getTime()) / 86400000);
   }, [form.startDate, form.endDate]);
+
+  const periodKey = `${form.startDate}/${form.endDate}`;
+  const currentAvailability =
+    availability?.periodKey === periodKey
+      ? availability.byScreen
+      : {};
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadAvailability() {
+      setAvailabilityError("");
+
+      if (!form.startDate || !form.endDate || numberOfDays <= 0) {
+        setAvailabilityLoading(false);
+        setAvailability(null);
+        return;
+      }
+
+      setAvailabilityLoading(true);
+
+      try {
+        const query = new URLSearchParams({
+          startDate: form.startDate,
+          endDate: form.endDate,
+        });
+
+        const response = await fetch(
+          `/api/advertiser/campaign-options?${query.toString()}`,
+          { cache: "no-store" },
+        );
+        const data = (await response.json().catch(() => null)) as
+          | AvailabilityResponse
+          | { error?: string }
+          | null;
+
+        if (!response.ok) {
+          throw new Error(
+            data && "error" in data && typeof data.error === "string"
+              ? data.error
+              : "Impossible de vérifier la capacité des écrans.",
+          );
+        }
+
+        if (!data || !Array.isArray(data.screens)) {
+          throw new Error(
+            "Les données de disponibilité reçues sont invalides.",
+          );
+        }
+
+        const byScreen: Record<string, ScreenAvailability> = {};
+
+        for (const screen of data.screens) {
+          if (
+            typeof screen.id === "string" &&
+            typeof screen.reservedPeakSeconds === "number" &&
+            typeof screen.availableSeconds === "number"
+          ) {
+            byScreen[screen.id] = {
+              reservedPeakSeconds: screen.reservedPeakSeconds,
+              availableSeconds: screen.availableSeconds,
+            };
+          }
+        }
+
+        if (!cancelled) {
+          setAvailability({ periodKey, byScreen });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAvailabilityError(
+            err instanceof Error
+              ? err.message
+              : "Impossible de vérifier la capacité des écrans.",
+          );
+          setAvailability(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setAvailabilityLoading(false);
+        }
+      }
+    }
+
+    void loadAvailability();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    form.startDate,
+    form.endDate,
+    numberOfDays,
+    optionsRetry,
+    periodKey,
+  ]);
+
+  const requestedSeconds =
+    form.spotDuration * form.frequencyPerLoop;
 
   const estimatedPrice = useMemo(() => {
     if (!options || selectedScreens.length === 0 || numberOfDays === 0) {
@@ -242,6 +366,26 @@ export default function NewCampaignPage() {
     });
   }, [options, selectedScreens]);
 
+  const availabilityReady =
+    numberOfDays > 0 &&
+    !availabilityLoading &&
+    !availabilityError &&
+    selectedScreens.length > 0 &&
+    selectedScreens.every(
+      (screenId) => currentAvailability[screenId] !== undefined,
+    );
+
+  const screensWithoutCapacity = selectedScreens.filter((screenId) => {
+    const screenAvailability = currentAvailability[screenId];
+
+    return (
+      screenAvailability !== undefined &&
+      requestedSeconds > screenAvailability.availableSeconds
+    );
+  });
+
+  const hasCapacityShortfall = screensWithoutCapacity.length > 0;
+
   const toggleScreen = (screenId: string) => {
     setSelectedScreens((current) =>
       current.includes(screenId)
@@ -258,7 +402,7 @@ export default function NewCampaignPage() {
     );
   };
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const nativeEvent = event.nativeEvent as SubmitEvent;
@@ -280,8 +424,8 @@ export default function NewCampaignPage() {
         );
       }
 
-      const start = new Date(`${form.startDate}T00:00:00`);
-      const end = new Date(`${form.endDate}T00:00:00`);
+      const start = new Date(`${form.startDate}T00:00:00.000Z`);
+      const end = new Date(`${form.endDate}T00:00:00.000Z`);
 
       if (
         Number.isNaN(start.getTime()) ||
@@ -309,6 +453,26 @@ export default function NewCampaignPage() {
 
       if (estimatedPrice <= 0) {
         throw new Error("Impossible de calculer le prix de la campagne.");
+      }
+
+      if (intent === "SUBMIT") {
+        if (availabilityError) {
+          throw new Error(
+            "La capacité des écrans n’a pas pu être vérifiée. Réessaie.",
+          );
+        }
+
+        if (!availabilityReady) {
+          throw new Error(
+            "Attends la vérification de la capacité des écrans avant de soumettre.",
+          );
+        }
+
+        if (hasCapacityShortfall) {
+          throw new Error(
+            "La campagne dépasse la capacité disponible sur un ou plusieurs écrans. Réduis la fréquence ou la durée du spot.",
+          );
+        }
       }
 
       const response = await fetch("/api/campaigns", {
@@ -582,6 +746,22 @@ export default function NewCampaignPage() {
               </p>
             </div>
 
+            {availabilityError && (
+              <div
+                role="alert"
+                className="mb-4 flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <p>{availabilityError}</p>
+                <button
+                  type="button"
+                  onClick={() => setOptionsRetry((value) => value + 1)}
+                  className="min-h-10 shrink-0 rounded-lg border border-rose-300 bg-white px-3 font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  Réessayer
+                </button>
+              </div>
+            )}
+
             <div className="space-y-3">
               {options.screens.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-sm text-slate-500">
@@ -590,40 +770,106 @@ export default function NewCampaignPage() {
               ) : (
                 options.screens.map((screen) => {
                   const selected = selectedScreens.includes(screen.id);
+                  const screenAvailability =
+                    currentAvailability[screen.id];
+                  const insufficient =
+                    selected &&
+                    screenAvailability !== undefined &&
+                    requestedSeconds >
+                      screenAvailability.availableSeconds;
 
                   return (
                     <label
                       key={screen.id}
-                      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition ${
+                      className={`block cursor-pointer rounded-xl border p-4 transition ${
                         selected
                           ? "border-sky-500 bg-sky-50/50 ring-1 ring-sky-600/10"
                           : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={() => toggleScreen(screen.id)}
-                        className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-sky-700"
-                      />
+                      <div className="flex items-start gap-3">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleScreen(screen.id)}
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-sky-700"
+                        />
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                          <div className="min-w-0">
-                            <p className="break-words font-semibold text-slate-900">
-                              {screen.name || screen.screenCode}
-                            </p>
-                            <p className="mt-1 text-sm text-slate-500">
-                              {screen.screenCode}
-                              {screen.location?.name
-                                ? ` — ${screen.location.name}`
-                                : ""}
-                              {screen.zone?.name
-                                ? ` — ${screen.zone.name}`
-                                : ""}
-                            </p>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                            <div className="min-w-0">
+                              <p className="break-words font-semibold text-slate-900">
+                                {screen.name || screen.screenCode}
+                              </p>
+                              <p className="mt-1 text-sm text-slate-500">
+                                {screen.screenCode}
+                                {screen.location?.name
+                                  ? ` — ${screen.location.name}`
+                                  : ""}
+                                {screen.zone?.name
+                                  ? ` — ${screen.zone.name}`
+                                  : ""}
+                              </p>
+                            </div>
+                            <ScreenStatus status={screen.status} />
                           </div>
-                          <ScreenStatus status={screen.status} />
+
+                          <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
+                            <p className="font-medium text-slate-700">
+                              Capacité totale :{" "}
+                              {screen.inventoryLoopSeconds} s par boucle
+                            </p>
+
+                            {selected &&
+                              (!form.startDate || !form.endDate) && (
+                                <p className="mt-1 text-slate-500">
+                                  Choisis une période pour voir les secondes
+                                  disponibles.
+                                </p>
+                              )}
+
+                            {selected &&
+                              numberOfDays > 0 &&
+                              availabilityLoading && (
+                                <p className="mt-1 text-slate-500">
+                                  Vérification de la disponibilité…
+                                </p>
+                              )}
+
+                            {selected && screenAvailability && (
+                              <>
+                                <p className="mt-1 text-slate-600">
+                                  Utilisation maximale sur la période :{" "}
+                                  {screenAvailability.reservedPeakSeconds} s
+                                </p>
+                                <p className="mt-1 font-semibold text-emerald-700">
+                                  Disponible avant cette campagne :{" "}
+                                  {screenAvailability.availableSeconds} s
+                                </p>
+                                <p className="mt-1 text-slate-600">
+                                  Cette campagne : {form.spotDuration} s ×{" "}
+                                  {form.frequencyPerLoop} = {requestedSeconds} s
+                                  par boucle
+                                </p>
+
+                                {insufficient ? (
+                                  <p className="mt-2 font-semibold text-rose-700">
+                                    Il manque{" "}
+                                    {requestedSeconds -
+                                      screenAvailability.availableSeconds}{" "}
+                                    s par boucle sur cet écran.
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 text-slate-600">
+                                    Restant après cette campagne :{" "}
+                                    {screenAvailability.availableSeconds -
+                                      requestedSeconds}{" "}
+                                    s
+                                  </p>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </label>
@@ -804,6 +1050,16 @@ export default function NewCampaignPage() {
                 Certains écrans sélectionnés n’ont pas de tarification active.
               </p>
             )}
+
+            {hasCapacityShortfall && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-medium text-rose-700"
+              >
+                La campagne dépasse la capacité disponible sur un ou plusieurs
+                écrans. Réduis la durée ou la fréquence.
+              </p>
+            )}
           </section>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -830,7 +1086,9 @@ export default function NewCampaignPage() {
                 loading ||
                 selectedScreens.length === 0 ||
                 selectedMedia.length === 0 ||
-                screensWithoutPricing.length > 0
+                screensWithoutPricing.length > 0 ||
+                !availabilityReady ||
+                hasCapacityShortfall
               }
               className="min-h-12 rounded-xl bg-sky-700 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300"
               style={{ color: "#fff" }}
