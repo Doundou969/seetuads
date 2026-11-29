@@ -39,17 +39,19 @@ type CampaignOptions = {
   media: Media[];
 };
 
-type ScreenAvailability = {
+type AvailabilityRow = {
+  id: string;
   reservedPeakSeconds: number;
   availableSeconds: number;
 };
 
 type AvailabilityResponse = {
-  screens: Array<{
-    id: string;
-    reservedPeakSeconds: number | null;
-    availableSeconds: number | null;
-  }>;
+  screens: AvailabilityRow[];
+};
+
+type ScreenAvailability = {
+  reservedPeakSeconds: number;
+  availableSeconds: number;
 };
 
 type SubmitIntent = "DRAFT" | "SUBMIT";
@@ -87,6 +89,49 @@ const SCREEN_STATUS_CONFIG: Record<
 
 const inputClass =
   "w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 transition focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isCampaignOptions(value: unknown): value is CampaignOptions {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.screens) &&
+    Array.isArray(value.pricingRules) &&
+    Array.isArray(value.media)
+  );
+}
+
+function isAvailabilityResponse(
+  value: unknown,
+): value is AvailabilityResponse {
+  if (!isRecord(value) || !Array.isArray(value.screens)) {
+    return false;
+  }
+
+  return value.screens.every(
+    (screen) =>
+      isRecord(screen) &&
+      typeof screen.id === "string" &&
+      typeof screen.reservedPeakSeconds === "number" &&
+      Number.isFinite(screen.reservedPeakSeconds) &&
+      typeof screen.availableSeconds === "number" &&
+      Number.isFinite(screen.availableSeconds),
+  );
+}
+
+function getApiError(value: unknown, fallback: string): string {
+  if (
+    isRecord(value) &&
+    typeof value.error === "string" &&
+    value.error.trim()
+  ) {
+    return value.error;
+  }
+
+  return fallback;
+}
 
 function ScreenStatus({ status }: { status: string }) {
   const normalizedStatus = status.trim().toUpperCase();
@@ -152,25 +197,23 @@ export default function NewCampaignPage() {
           "/api/advertiser/campaign-options",
           { cache: "no-store" },
         );
-        const data = await response.json().catch(() => ({}));
+        const data: unknown = await response.json().catch(() => null);
 
         if (!response.ok) {
           throw new Error(
-            data.error || "Impossible de charger les options de campagne.",
+            getApiError(
+              data,
+              "Impossible de charger les options de campagne.",
+            ),
           );
         }
 
-        if (
-          !data ||
-          !Array.isArray(data.screens) ||
-          !Array.isArray(data.pricingRules) ||
-          !Array.isArray(data.media)
-        ) {
+        if (!isCampaignOptions(data)) {
           throw new Error("Les options de campagne reçues sont invalides.");
         }
 
         if (!cancelled) {
-          setOptions(data as CampaignOptions);
+          setOptions(data);
         }
       } catch (err) {
         if (!cancelled) {
@@ -212,12 +255,9 @@ export default function NewCampaignPage() {
   }, [form.startDate, form.endDate]);
 
   const periodKey = `${form.startDate}/${form.endDate}`;
-  const currentAvailability =
-    availability?.periodKey === periodKey
-      ? availability.byScreen
-      : {};
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
 
     async function loadAvailability() {
@@ -230,6 +270,7 @@ export default function NewCampaignPage() {
       }
 
       setAvailabilityLoading(true);
+      setAvailability(null);
 
       try {
         const query = new URLSearchParams({
@@ -239,22 +280,24 @@ export default function NewCampaignPage() {
 
         const response = await fetch(
           `/api/advertiser/campaign-options?${query.toString()}`,
-          { cache: "no-store" },
+          {
+            cache: "no-store",
+            signal: controller.signal,
+          },
         );
-        const data = (await response.json().catch(() => null)) as
-          | AvailabilityResponse
-          | { error?: string }
-          | null;
+
+        const data: unknown = await response.json().catch(() => null);
 
         if (!response.ok) {
           throw new Error(
-            data && "error" in data && typeof data.error === "string"
-              ? data.error
-              : "Impossible de vérifier la capacité des écrans.",
+            getApiError(
+              data,
+              "Impossible de vérifier la capacité des écrans.",
+            ),
           );
         }
 
-        if (!data || !Array.isArray(data.screens)) {
+        if (!isAvailabilityResponse(data)) {
           throw new Error(
             "Les données de disponibilité reçues sont invalides.",
           );
@@ -263,29 +306,28 @@ export default function NewCampaignPage() {
         const byScreen: Record<string, ScreenAvailability> = {};
 
         for (const screen of data.screens) {
-          if (
-            typeof screen.id === "string" &&
-            typeof screen.reservedPeakSeconds === "number" &&
-            typeof screen.availableSeconds === "number"
-          ) {
-            byScreen[screen.id] = {
-              reservedPeakSeconds: screen.reservedPeakSeconds,
-              availableSeconds: screen.availableSeconds,
-            };
-          }
+          byScreen[screen.id] = {
+            reservedPeakSeconds: screen.reservedPeakSeconds,
+            availableSeconds: screen.availableSeconds,
+          };
         }
 
         if (!cancelled) {
-          setAvailability({ periodKey, byScreen });
+          setAvailability({
+            periodKey,
+            byScreen,
+          });
         }
       } catch (err) {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setAvailabilityError(
             err instanceof Error
               ? err.message
               : "Impossible de vérifier la capacité des écrans.",
           );
-          setAvailability(null);
         }
       } finally {
         if (!cancelled) {
@@ -298,6 +340,7 @@ export default function NewCampaignPage() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     form.startDate,
@@ -307,8 +350,35 @@ export default function NewCampaignPage() {
     periodKey,
   ]);
 
+  const currentAvailability =
+    availability?.periodKey === periodKey
+      ? availability.byScreen
+      : {};
+
   const requestedSeconds =
     form.spotDuration * form.frequencyPerLoop;
+
+  const availabilityReady =
+    numberOfDays > 0 &&
+    !availabilityLoading &&
+    !availabilityError &&
+    selectedScreens.length > 0 &&
+    selectedScreens.every(
+      (screenId) => currentAvailability[screenId] !== undefined,
+    );
+
+  const screensWithoutCapacity = useMemo(() => {
+    return selectedScreens.filter((screenId) => {
+      const screenAvailability = currentAvailability[screenId];
+
+      return (
+        screenAvailability !== undefined &&
+        requestedSeconds > screenAvailability.availableSeconds
+      );
+    });
+  }, [selectedScreens, currentAvailability, requestedSeconds]);
+
+  const hasCapacityShortfall = screensWithoutCapacity.length > 0;
 
   const estimatedPrice = useMemo(() => {
     if (!options || selectedScreens.length === 0 || numberOfDays === 0) {
@@ -365,26 +435,6 @@ export default function NewCampaignPage() {
       return !screenRule && !zoneRule;
     });
   }, [options, selectedScreens]);
-
-  const availabilityReady =
-    numberOfDays > 0 &&
-    !availabilityLoading &&
-    !availabilityError &&
-    selectedScreens.length > 0 &&
-    selectedScreens.every(
-      (screenId) => currentAvailability[screenId] !== undefined,
-    );
-
-  const screensWithoutCapacity = selectedScreens.filter((screenId) => {
-    const screenAvailability = currentAvailability[screenId];
-
-    return (
-      screenAvailability !== undefined &&
-      requestedSeconds > screenAvailability.availableSeconds
-    );
-  });
-
-  const hasCapacityShortfall = screensWithoutCapacity.length > 0;
 
   const toggleScreen = (screenId: string) => {
     setSelectedScreens((current) =>
@@ -447,7 +497,7 @@ export default function NewCampaignPage() {
 
       if (screensWithoutPricing.length > 0) {
         throw new Error(
-          "Un ou plusieurs écrans sélectionnés n'ont pas de règle de tarification active.",
+          "Un ou plusieurs écrans sélectionnés n’ont pas de règle de tarification active.",
         );
       }
 
@@ -456,21 +506,15 @@ export default function NewCampaignPage() {
       }
 
       if (intent === "SUBMIT") {
-        if (availabilityError) {
-          throw new Error(
-            "La capacité des écrans n’a pas pu être vérifiée. Réessaie.",
-          );
-        }
-
         if (!availabilityReady) {
           throw new Error(
-            "Attends la vérification de la capacité des écrans avant de soumettre.",
+            "Attends la vérification de capacité des écrans ou réessaie.",
           );
         }
 
         if (hasCapacityShortfall) {
           throw new Error(
-            "La campagne dépasse la capacité disponible sur un ou plusieurs écrans. Réduis la fréquence ou la durée du spot.",
+            "La campagne dépasse la capacité disponible sur un ou plusieurs écrans.",
           );
         }
       }
@@ -493,11 +537,11 @@ export default function NewCampaignPage() {
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
+      const data: unknown = await response.json().catch(() => null);
 
       if (!response.ok) {
         throw new Error(
-          data.error || "Erreur lors de la création de la campagne.",
+          getApiError(data, "Erreur lors de la création de la campagne."),
         );
       }
 
@@ -749,20 +793,23 @@ export default function NewCampaignPage() {
             {availabilityError && (
               <div
                 role="alert"
-                className="mb-4 flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 sm:flex-row sm:items-center sm:justify-between"
+                className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
               >
                 <p>{availabilityError}</p>
                 <button
                   type="button"
                   onClick={() => setOptionsRetry((value) => value + 1)}
-                  className="min-h-10 shrink-0 rounded-lg border border-rose-300 bg-white px-3 font-semibold text-rose-700 hover:bg-rose-100"
+                  className="mt-2 font-semibold underline"
                 >
-                  Réessayer
+                  Réessayer la vérification
                 </button>
               </div>
             )}
 
-            <div className="space-y-3">
+            <div
+              className="space-y-3"
+              aria-busy={availabilityLoading}
+            >
               {options.screens.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-sm text-slate-500">
                   Aucun écran disponible.
@@ -831,7 +878,10 @@ export default function NewCampaignPage() {
                             {selected &&
                               numberOfDays > 0 &&
                               availabilityLoading && (
-                                <p className="mt-1 text-slate-500">
+                                <p
+                                  className="mt-1 text-slate-500"
+                                  role="status"
+                                >
                                   Vérification de la disponibilité…
                                 </p>
                               )}
