@@ -367,16 +367,18 @@ export default function NewCampaignPage() {
       (screenId) => currentAvailability[screenId] !== undefined,
     );
 
-  const screensWithoutCapacity = useMemo(() => {
-    return selectedScreens.filter((screenId) => {
-      const screenAvailability = currentAvailability[screenId];
+  const screensWithoutCapacity = useMemo(
+    () =>
+      selectedScreens.filter((screenId) => {
+        const screenAvailability = currentAvailability[screenId];
 
-      return (
-        screenAvailability !== undefined &&
-        requestedSeconds > screenAvailability.availableSeconds
-      );
-    });
-  }, [selectedScreens, currentAvailability, requestedSeconds]);
+        return (
+          screenAvailability !== undefined &&
+          requestedSeconds > screenAvailability.availableSeconds
+        );
+      }),
+    [selectedScreens, currentAvailability, requestedSeconds],
+  );
 
   const hasCapacityShortfall = screensWithoutCapacity.length > 0;
 
@@ -790,10 +792,10 @@ export default function NewCampaignPage() {
               </p>
             </div>
 
-            {availabilityError && (
+            {availabilityError && numberOfDays > 0 && (
               <div
                 role="alert"
-                className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+                className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
               >
                 <p>{availabilityError}</p>
                 <button
@@ -806,10 +808,7 @@ export default function NewCampaignPage() {
               </div>
             )}
 
-            <div
-              className="space-y-3"
-              aria-busy={availabilityLoading}
-            >
+            <div className="space-y-3">
               {options.screens.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-sm text-slate-500">
                   Aucun écran disponible.
@@ -820,7 +819,6 @@ export default function NewCampaignPage() {
                   const screenAvailability =
                     currentAvailability[screen.id];
                   const insufficient =
-                    selected &&
                     screenAvailability !== undefined &&
                     requestedSeconds >
                       screenAvailability.availableSeconds;
