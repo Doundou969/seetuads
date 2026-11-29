@@ -27,7 +27,7 @@ type Media = {
   id: string;
   name: string;
   fileType: string;
-  mimeType: string;
+  mimeType: string | null;
   durationSeconds: number | null;
 };
 
@@ -36,6 +36,8 @@ type CampaignOptions = {
   pricingRules: PricingRule[];
   media: Media[];
 };
+
+type SubmitIntent = "DRAFT" | "SUBMIT";
 
 const SCREEN_STATUS_CONFIG: Record<
   string,
@@ -74,7 +76,7 @@ const inputClass =
 function ScreenStatus({ status }: { status: string }) {
   const normalizedStatus = status.trim().toUpperCase();
   const config = SCREEN_STATUS_CONFIG[normalizedStatus] ?? {
-    label: status.replaceAll("_", " ") || "Statut inconnu",
+    label: status.trim().replaceAll("_", " ") || "Statut inconnu",
     classes: "bg-slate-100 text-slate-700 ring-slate-600/10",
     dot: "bg-slate-400",
   };
@@ -125,15 +127,13 @@ export default function NewCampaignPage() {
         setError("");
 
         const response = await fetch("/api/advertiser/campaign-options");
+        const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
-          const data = await response.json().catch(() => ({}));
           throw new Error(
-            data.error || "Impossible de charger les options de campagne."
+            data.error || "Impossible de charger les options de campagne.",
           );
         }
-
-        const data = await response.json();
 
         if (
           !data ||
@@ -152,7 +152,7 @@ export default function NewCampaignPage() {
           setError(
             err instanceof Error
               ? err.message
-              : "Impossible de charger les options de campagne."
+              : "Impossible de charger les options de campagne.",
           );
         }
       } finally {
@@ -170,9 +170,7 @@ export default function NewCampaignPage() {
   }, [optionsRetry]);
 
   const numberOfDays = useMemo(() => {
-    if (!form.startDate || !form.endDate) {
-      return 0;
-    }
+    if (!form.startDate || !form.endDate) return 0;
 
     const start = new Date(`${form.startDate}T00:00:00`);
     const end = new Date(`${form.endDate}T00:00:00`);
@@ -197,26 +195,20 @@ export default function NewCampaignPage() {
 
     for (const screenId of selectedScreens) {
       const screen = options.screens.find((item) => item.id === screenId);
-
-      if (!screen) {
-        continue;
-      }
+      if (!screen) continue;
 
       const screenRule = options.pricingRules.find(
-        (rule) => rule.screenId === screen.id
+        (rule) => rule.screenId === screen.id,
       );
 
       const zoneRule = screen.zone
         ? options.pricingRules.find(
-            (rule) => rule.zoneId === screen.zone?.id
+            (rule) => rule.zoneId === screen.zone?.id,
           )
         : undefined;
 
       const rule = screenRule ?? zoneRule;
-
-      if (!rule) {
-        continue;
-      }
+      if (!rule) continue;
 
       total +=
         rule.basePrice *
@@ -230,24 +222,19 @@ export default function NewCampaignPage() {
   }, [options, selectedScreens, numberOfDays]);
 
   const screensWithoutPricing = useMemo(() => {
-    if (!options) {
-      return [];
-    }
+    if (!options) return [];
 
     return selectedScreens.filter((screenId) => {
       const screen = options.screens.find((item) => item.id === screenId);
-
-      if (!screen) {
-        return true;
-      }
+      if (!screen) return true;
 
       const screenRule = options.pricingRules.find(
-        (rule) => rule.screenId === screen.id
+        (rule) => rule.screenId === screen.id,
       );
 
       const zoneRule = screen.zone
         ? options.pricingRules.find(
-            (rule) => rule.zoneId === screen.zone?.id
+            (rule) => rule.zoneId === screen.zone?.id,
           )
         : undefined;
 
@@ -259,7 +246,7 @@ export default function NewCampaignPage() {
     setSelectedScreens((current) =>
       current.includes(screenId)
         ? current.filter((id) => id !== screenId)
-        : [...current, screenId]
+        : [...current, screenId],
     );
   };
 
@@ -267,12 +254,18 @@ export default function NewCampaignPage() {
     setSelectedMedia((current) =>
       current.includes(mediaId)
         ? current.filter((id) => id !== mediaId)
-        : [...current, mediaId]
+        : [...current, mediaId],
     );
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    const nativeEvent = event.nativeEvent as SubmitEvent;
+    const submitter = nativeEvent.submitter as HTMLButtonElement | null;
+    const intent: SubmitIntent =
+      submitter?.value === "DRAFT" ? "DRAFT" : "SUBMIT";
+
     setLoading(true);
     setError("");
 
@@ -283,7 +276,7 @@ export default function NewCampaignPage() {
 
       if (!form.startDate || !form.endDate) {
         throw new Error(
-          "Veuillez sélectionner les dates de début et de fin."
+          "Veuillez sélectionner les dates de début et de fin.",
         );
       }
 
@@ -296,7 +289,7 @@ export default function NewCampaignPage() {
         end <= start
       ) {
         throw new Error(
-          "La date de fin doit être postérieure à la date de début."
+          "La date de fin doit être postérieure à la date de début.",
         );
       }
 
@@ -310,7 +303,7 @@ export default function NewCampaignPage() {
 
       if (screensWithoutPricing.length > 0) {
         throw new Error(
-          "Un ou plusieurs écrans sélectionnés n'ont pas de règle de tarification active."
+          "Un ou plusieurs écrans sélectionnés n'ont pas de règle de tarification active.",
         );
       }
 
@@ -324,6 +317,7 @@ export default function NewCampaignPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
+          intent,
           name: form.name.trim(),
           objective: form.objective.trim(),
           startDate: form.startDate,
@@ -339,7 +333,7 @@ export default function NewCampaignPage() {
 
       if (!response.ok) {
         throw new Error(
-          data.error || "Erreur lors de la création de la campagne."
+          data.error || "Erreur lors de la création de la campagne.",
         );
       }
 
@@ -348,7 +342,7 @@ export default function NewCampaignPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Erreur lors de la création de la campagne."
+          : "Erreur lors de la création de la campagne.",
       );
     } finally {
       setLoading(false);
@@ -363,7 +357,9 @@ export default function NewCampaignPage() {
           role="status"
           aria-busy="true"
         >
-          <span className="sr-only">Chargement des options de campagne…</span>
+          <span className="sr-only">
+            Chargement des options de campagne…
+          </span>
           <div className="h-8 w-2/5 animate-pulse rounded-xl bg-slate-100" />
           <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
           <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
@@ -403,7 +399,9 @@ export default function NewCampaignPage() {
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-50 text-xs font-bold text-sky-700">
               {step}
             </span>
-            <span className="text-sm font-medium text-slate-700">{label}</span>
+            <span className="text-sm font-medium text-slate-700">
+              {label}
+            </span>
           </li>
         ))}
       </ol>
@@ -570,7 +568,9 @@ export default function NewCampaignPage() {
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">Écrans</h2>
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Écrans
+                </h2>
                 <p className="mt-1 text-sm text-slate-500">
                   Sélectionne les écrans sur lesquels diffuser.
                 </p>
@@ -690,7 +690,7 @@ export default function NewCampaignPage() {
                           {media.name}
                         </p>
                         <p className="mt-1 text-sm text-slate-500">
-                          {media.fileType || media.mimeType}
+                          {media.fileType || media.mimeType || "Média"}
                           {media.durationSeconds
                             ? ` — ${media.durationSeconds} secondes`
                             : ""}
@@ -763,7 +763,7 @@ export default function NewCampaignPage() {
                       <option key={value} value={value}>
                         {value}
                       </option>
-                    )
+                    ),
                   )}
                 </select>
               </div>
@@ -801,24 +801,43 @@ export default function NewCampaignPage() {
 
             {screensWithoutPricing.length > 0 && (
               <p className="mt-3 rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-medium text-rose-700">
-                Certains écrans sélectionnés n'ont pas de tarification active.
+                Certains écrans sélectionnés n’ont pas de tarification active.
               </p>
             )}
           </section>
 
-          <button
-            type="submit"
-            disabled={
-              loading ||
-              selectedScreens.length === 0 ||
-              selectedMedia.length === 0 ||
-              screensWithoutPricing.length > 0
-            }
-            className="min-h-12 w-full rounded-xl bg-sky-700 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-white"
-            style={{ color: "#fff" }}
-          >
-            {loading ? "Création…" : "Créer la campagne"}
-          </button>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="submit"
+              name="intent"
+              value="DRAFT"
+              disabled={
+                loading ||
+                selectedScreens.length === 0 ||
+                selectedMedia.length === 0 ||
+                screensWithoutPricing.length > 0
+              }
+              className="min-h-12 rounded-xl border border-sky-700 bg-white px-5 py-3 text-base font-semibold text-sky-700 transition hover:bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loading ? "Enregistrement…" : "Enregistrer en brouillon"}
+            </button>
+
+            <button
+              type="submit"
+              name="intent"
+              value="SUBMIT"
+              disabled={
+                loading ||
+                selectedScreens.length === 0 ||
+                selectedMedia.length === 0 ||
+                screensWithoutPricing.length > 0
+              }
+              className="min-h-12 rounded-xl bg-sky-700 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300"
+              style={{ color: "#fff" }}
+            >
+              {loading ? "Envoi…" : "Envoyer pour examen"}
+            </button>
+          </div>
         </form>
       )}
     </div>
