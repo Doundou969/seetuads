@@ -18,7 +18,7 @@ export async function POST(
     const { id } = await params;
 
     const submittedCampaign = await prisma.$transaction(async (tx) => {
-      const advertiserRecord = await tx.advertiser.findFirst({
+      const activeAdvertiser = await tx.advertiser.findFirst({
         where: {
           id: advertiser.id,
           status: "ACTIVE",
@@ -26,7 +26,7 @@ export async function POST(
         select: { id: true },
       });
 
-      if (!advertiserRecord) {
+      if (!activeAdvertiser) {
         throw new SubmitError(
           "Votre compte annonceur doit être actif pour soumettre une campagne.",
         );
@@ -79,7 +79,6 @@ export async function POST(
       }
 
       if (
-        !Number.isInteger(campaign.spotDuration) ||
         campaign.spotDuration < 5 ||
         campaign.spotDuration > 60
       ) {
@@ -89,7 +88,6 @@ export async function POST(
       }
 
       if (
-        !Number.isInteger(campaign.frequencyPerLoop) ||
         campaign.frequencyPerLoop < 1 ||
         campaign.frequencyPerLoop > 10
       ) {
@@ -107,23 +105,23 @@ export async function POST(
 
       if (screens.length === 0) {
         throw new SubmitError(
-          "Ajoutez au moins un écran à la campagne avant de la soumettre.",
+          "Ajoutez au moins un écran avant de soumettre la campagne.",
         );
       }
 
       if (mediaItems.length === 0) {
         throw new SubmitError(
-          "Ajoutez au moins un média à la campagne avant de la soumettre.",
+          "Ajoutez au moins un média avant de soumettre la campagne.",
         );
       }
 
-      const invalidMedia = mediaItems.some(
+      const hasInvalidMedia = mediaItems.some(
         (media) =>
           media.advertiserId !== advertiser.id ||
           media.status !== "APPROVED",
       );
 
-      if (invalidMedia) {
+      if (hasInvalidMedia) {
         throw new SubmitError(
           "Un média n’appartient pas à votre compte ou n’est plus approuvé.",
         );
@@ -162,7 +160,9 @@ export async function POST(
         ...new Set(
           screens
             .map((screen) => screen.zoneId)
-            .filter((zoneId): zoneId is string => Boolean(zoneId)),
+            .filter((zoneId): zoneId is string =>
+              Boolean(zoneId),
+            ),
         ),
       ];
 
