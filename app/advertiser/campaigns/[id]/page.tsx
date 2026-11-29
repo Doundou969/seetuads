@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import SubmitDraftButton from "./submit-draft-button";
 
 interface Screen {
   id: string;
@@ -208,7 +210,7 @@ export default function CampaignDetailPage() {
     setSaveError(null);
   }
 
-  async function saveChanges(event: React.FormEvent<HTMLFormElement>) {
+  async function saveChanges(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!form) return;
@@ -229,7 +231,9 @@ export default function CampaignDetailPage() {
     }
 
     if (new Date(form.endDate) < new Date(form.startDate)) {
-      setSaveError("La date de fin doit être égale ou postérieure à la date de début.");
+      setSaveError(
+        "La date de fin doit être égale ou postérieure à la date de début.",
+      );
       return;
     }
 
@@ -399,13 +403,25 @@ export default function CampaignDetailPage() {
           </div>
 
           {isDraft && !editing && (
-            <button
-              type="button"
-              onClick={startEditing}
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2"
-            >
-              Modifier le brouillon
-            </button>
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+              <button
+                type="button"
+                onClick={startEditing}
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2"
+              >
+                Modifier le brouillon
+              </button>
+
+              <SubmitDraftButton
+                campaignId={campaign.id}
+                onSubmitted={() => {
+                  setEditing(false);
+                  setForm(null);
+                  setNotice("La campagne a été envoyée pour examen.");
+                  void loadCampaign();
+                }}
+              />
+            </div>
           )}
         </div>
 
@@ -595,10 +611,7 @@ export default function CampaignDetailPage() {
             label="Prix estimé"
             value={formatPrice(campaign.estimatedPrice)}
           />
-          <Detail
-            label="Prix final"
-            value={formatPrice(campaign.finalPrice)}
-          />
+          <Detail label="Prix final" value={formatPrice(campaign.finalPrice)} />
           {campaign.objective && (
             <Detail label="Objectif" value={campaign.objective} />
           )}
