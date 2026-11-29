@@ -17,7 +17,7 @@ export default function SubmitDraftButton({
   async function submitDraft() {
     if (
       !window.confirm(
-        "Soumettre ce brouillon à examen ? Les écrans seront alors réservés pour cette période.",
+        "Soumettre ce brouillon à examen ? Les écrans seront réservés pour cette période.",
       )
     ) {
       return;
