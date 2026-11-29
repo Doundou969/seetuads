@@ -4,18 +4,24 @@ import { prisma } from "@/lib/prisma";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
+class CampaignValidationError extends Error {}
+
 function parseIdList(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) {
-    throw new Error(`La sélection des ${label} est invalide.`);
+    throw new CampaignValidationError(
+      `La sélection des ${label} est invalide.`,
+    );
   }
 
   const ids = value.filter(
     (item): item is string =>
-      typeof item === "string" && item.trim().length > 0
+      typeof item === "string" && item.trim().length > 0,
   );
 
   if (ids.length !== value.length) {
-    throw new Error(`La sélection des ${label} est invalide.`);
+    throw new CampaignValidationError(
+      `La sélection des ${label} est invalide.`,
+    );
   }
 
   return [...new Set(ids.map((id) => id.trim()))];
@@ -70,17 +76,9 @@ export async function GET() {
   } catch (error) {
     console.error("CAMPAIGNS GET ERROR:", error);
 
-    const details =
-      error instanceof Error ? error.message : String(error);
-
     return NextResponse.json(
-      {
-        error: "Impossible de récupérer les campagnes.",
-        details,
-      },
-      {
-        status: 500,
-      }
+      { error: "Impossible de récupérer les campagnes." },
+      { status: 500 },
     );
   }
 }
@@ -89,37 +87,56 @@ export async function POST(req: Request) {
   try {
     const { advertiser } = await requireAdvertiser();
 
-    const body = await req.json();
+    let body: unknown;
+
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Le contenu envoyé est invalide." },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: "Le contenu envoyé est invalide." },
+        { status: 400 },
+      );
+    }
+
+    const input = body as Record<string, unknown>;
+
+    // Sans intent, le comportement historique reste une soumission à examen.
+    const intent =
+      input.intent === undefined ? "SUBMIT" : input.intent;
+
+    if (intent !== "DRAFT" && intent !== "SUBMIT") {
+      return NextResponse.json(
+        { error: "L’action demandée est invalide." },
+        { status: 400 },
+      );
+    }
 
     const name =
-      typeof body.name === "string"
-        ? body.name.trim()
-        : "";
+      typeof input.name === "string" ? input.name.trim() : "";
 
     const objective =
-      typeof body.objective === "string"
-        ? body.objective.trim()
-        : "";
+      typeof input.objective === "string" ? input.objective.trim() : "";
 
     const startDateValue =
-      typeof body.startDate === "string"
-        ? body.startDate.trim()
-        : "";
+      typeof input.startDate === "string" ? input.startDate.trim() : "";
 
     const endDateValue =
-      typeof body.endDate === "string"
-        ? body.endDate.trim()
-        : "";
+      typeof input.endDate === "string" ? input.endDate.trim() : "";
 
-    const spotDuration = Number(body.spotDuration ?? 15);
-    const frequencyPerLoop = Number(body.frequencyPerLoop ?? 1);
+    const spotDuration = Number(input.spotDuration ?? 15);
+    const frequencyPerLoop = Number(input.frequencyPerLoop ?? 1);
 
     if (!name) {
       return NextResponse.json(
-        {
-          error: "Le nom de la campagne est requis.",
-        },
-        { status: 400 }
+        { error: "Le nom de la campagne est requis." },
+        { status: 400 },
       );
     }
 
@@ -128,10 +145,8 @@ export async function POST(req: Request) {
       !DATE_REGEX.test(endDateValue)
     ) {
       return NextResponse.json(
-        {
-          error: "Les dates de la campagne sont invalides.",
-        },
-        { status: 400 }
+        { error: "Les dates de la campagne sont invalides." },
+        { status: 400 },
       );
     }
 
@@ -143,10 +158,8 @@ export async function POST(req: Request) {
       Number.isNaN(parsedEndDate.getTime())
     ) {
       return NextResponse.json(
-        {
-          error: "Les dates de la campagne sont invalides.",
-        },
-        { status: 400 }
+        { error: "Les dates de la campagne sont invalides." },
+        { status: 400 },
       );
     }
 
@@ -154,9 +167,9 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error:
-            "La date de fin doit être postérieure ou égale à la date de début.",
+            "La date de fin doit être postérieure à la date de début.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -170,7 +183,7 @@ export async function POST(req: Request) {
           error:
             "La durée du spot doit être comprise entre 5 et 60 secondes.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -184,7 +197,7 @@ export async function POST(req: Request) {
           error:
             "La fréquence par boucle doit être comprise entre 1 et 10.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -192,8 +205,8 @@ export async function POST(req: Request) {
     let mediaIds: string[];
 
     try {
-      screenIds = parseIdList(body.screenIds, "écrans");
-      mediaIds = parseIdList(body.mediaIds, "médias");
+      screenIds = parseIdList(input.screenIds, "écrans");
+      mediaIds = parseIdList(input.mediaIds, "médias");
     } catch (error) {
       return NextResponse.json(
         {
@@ -202,34 +215,28 @@ export async function POST(req: Request) {
               ? error.message
               : "La sélection est invalide.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     if (screenIds.length === 0) {
       return NextResponse.json(
-        {
-          error: "La campagne doit contenir au moins un écran.",
-        },
-        { status: 400 }
+        { error: "La campagne doit contenir au moins un écran." },
+        { status: 400 },
       );
     }
 
     if (mediaIds.length === 0) {
       return NextResponse.json(
-        {
-          error: "La campagne doit contenir au moins un média.",
-        },
-        { status: 400 }
+        { error: "La campagne doit contenir au moins un média." },
+        { status: 400 },
       );
     }
 
-    const MS_PER_DAY = 24 * 60 * 60 * 1000;
-    const numberOfDays =
-      Math.floor(
-        (parsedEndDate.getTime() - parsedStartDate.getTime()) /
-          MS_PER_DAY
-      ) ;
+    const numberOfDays = Math.floor(
+      (parsedEndDate.getTime() - parsedStartDate.getTime()) /
+        (24 * 60 * 60 * 1000),
+    );
 
     const result = await prisma.$transaction(async (tx) => {
       const advertiserRecord = await tx.advertiser.findFirst({
@@ -243,36 +250,28 @@ export async function POST(req: Request) {
       });
 
       if (!advertiserRecord) {
-        throw new Error(
-          "Votre compte annonceur doit être actif pour créer une campagne."
+        throw new CampaignValidationError(
+          "Votre compte annonceur doit être actif pour créer une campagne.",
         );
       }
 
       const approvedMedia = await tx.media.findMany({
         where: {
-          id: {
-            in: mediaIds,
-          },
+          id: { in: mediaIds },
           advertiserId: advertiser.id,
           status: "APPROVED",
         },
-        select: {
-          id: true,
-        },
+        select: { id: true },
       });
 
       if (approvedMedia.length !== mediaIds.length) {
-        throw new Error(
-          "Un ou plusieurs médias sélectionnés sont introuvables, n'appartiennent pas à votre compte ou ne sont pas approuvés."
+        throw new CampaignValidationError(
+          "Un ou plusieurs médias sélectionnés sont introuvables, n'appartiennent pas à votre compte ou ne sont pas approuvés.",
         );
       }
 
       const validScreens = await tx.screen.findMany({
-        where: {
-          id: {
-            in: screenIds,
-          },
-        },
+        where: { id: { in: screenIds } },
         select: {
           id: true,
           zoneId: true,
@@ -280,53 +279,46 @@ export async function POST(req: Request) {
       });
 
       if (validScreens.length !== screenIds.length) {
-        throw new Error(
-          "Un ou plusieurs écrans sélectionnés sont introuvables."
+        throw new CampaignValidationError(
+          "Un ou plusieurs écrans sélectionnés sont introuvables.",
         );
       }
 
-      const conflictingScreens = await tx.campaignScreen.findMany({
-        where: {
-          screenId: {
-            in: screenIds,
-          },
-          status: "ACTIVE",
-          campaign: {
-            status: {
-              in: [
-                "PENDING_REVIEW",
-                "AWAITING_PAYMENT",
-                "SCHEDULED",
-                "ACTIVE",
-              ],
-            },
-            startDate: {
-              lt: parsedEndDate,
-            },
-            endDate: {
-              gt: parsedStartDate,
+      // Un brouillon ne réserve pas les écrans.
+      // Les conflits sont donc vérifiés lors de la soumission à examen.
+      if (intent === "SUBMIT") {
+        const conflictingScreens = await tx.campaignScreen.findMany({
+          where: {
+            screenId: { in: screenIds },
+            status: "ACTIVE",
+            campaign: {
+              status: {
+                in: [
+                  "PENDING_REVIEW",
+                  "AWAITING_PAYMENT",
+                  "SCHEDULED",
+                  "ACTIVE",
+                ],
+              },
+              startDate: { lt: parsedEndDate },
+              endDate: { gt: parsedStartDate },
             },
           },
-        },
-        select: {
-          screenId: true,
-        },
-      });
+          select: { screenId: true },
+        });
 
-      if (conflictingScreens.length > 0) {
-        throw new Error(
-          "Un ou plusieurs ecrans selectionnes sont deja reserves sur cette periode."
-        );
+        if (conflictingScreens.length > 0) {
+          throw new CampaignValidationError(
+            "Un ou plusieurs écrans sélectionnés sont déjà réservés sur cette période.",
+          );
+        }
       }
 
       const zoneIds = [
         ...new Set(
           validScreens
             .map((screen) => screen.zoneId)
-            .filter(
-              (zoneId): zoneId is string =>
-                Boolean(zoneId)
-            )
+            .filter((zoneId): zoneId is string => Boolean(zoneId)),
         ),
       ];
 
@@ -336,30 +328,13 @@ export async function POST(req: Request) {
           OR:
             zoneIds.length > 0
               ? [
-                  {
-                    screenId: {
-                      in: screenIds,
-                    },
-                  },
-                  {
-                    zoneId: {
-                      in: zoneIds,
-                    },
-                  },
+                  { screenId: { in: screenIds } },
+                  { zoneId: { in: zoneIds } },
                 ]
-              : [
-                  {
-                    screenId: {
-                      in: screenIds,
-                    },
-                  },
-                ],
+              : [{ screenId: { in: screenIds } }],
         },
-        orderBy: {
-          createdAt: "desc",
-        },
+        orderBy: { createdAt: "desc" },
         select: {
-          id: true,
           screenId: true,
           zoneId: true,
           basePrice: true,
@@ -373,35 +348,30 @@ export async function POST(req: Request) {
 
       for (const screen of validScreens) {
         const screenRule = pricingRules.find(
-          (rule) => rule.screenId === screen.id
+          (rule) => rule.screenId === screen.id,
         );
 
         const zoneRule = screen.zoneId
-          ? pricingRules.find(
-              (rule) => rule.zoneId === screen.zoneId
-            )
+          ? pricingRules.find((rule) => rule.zoneId === screen.zoneId)
           : undefined;
 
         const rule = screenRule ?? zoneRule;
 
         if (!rule) {
-          throw new Error(
-            "Aucune règle de tarification active n'est définie pour un écran sélectionné."
+          throw new CampaignValidationError(
+            "Aucune règle de tarification active n'est définie pour un écran sélectionné.",
           );
         }
 
-        const screenPrice =
+        totalPrice +=
           Number(rule.basePrice) *
           Number(rule.durationMultiplier) *
           Number(rule.frequencyMultiplier) *
           Number(rule.zoneMultiplier) *
           numberOfDays;
-
-        totalPrice += screenPrice;
       }
 
-      const estimatedPrice =
-        Math.round(totalPrice * 100) / 100;
+      const estimatedPrice = Math.round(totalPrice * 100) / 100;
 
       const campaign = await tx.campaign.create({
         data: {
@@ -413,7 +383,7 @@ export async function POST(req: Request) {
           spotDuration,
           frequencyPerLoop,
           estimatedPrice,
-          status: "PENDING_REVIEW",
+          status: intent === "DRAFT" ? "DRAFT" : "PENDING_REVIEW",
         },
       });
 
@@ -422,7 +392,7 @@ export async function POST(req: Request) {
           campaignId: campaign.id,
           screenId,
           reservedSeconds: spotDuration * frequencyPerLoop,
-          status: "ACTIVE",
+          status: intent === "DRAFT" ? "INACTIVE" : "ACTIVE",
         })),
       });
 
@@ -438,34 +408,20 @@ export async function POST(req: Request) {
       return campaign;
     });
 
-    return NextResponse.json(result, {
-      status: 201,
-    });
+    return NextResponse.json(result, { status: 201 });
   } catch (error) {
     console.error("CAMPAIGN POST ERROR:", error);
 
-    const details =
-      error instanceof Error
-        ? error.message
-        : String(error);
-
-    const isValidationError =
-      details.includes("Votre compte annonceur") ||
-      details.includes("Un ou plusieurs médias") ||
-      details.includes("Un ou plusieurs écrans") ||
-      details.includes("Aucune règle de tarification") ||
-      details.includes("deja reserves sur cette periode");
+    if (error instanceof CampaignValidationError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 400 },
+      );
+    }
 
     return NextResponse.json(
-      {
-        error: isValidationError
-          ? details
-          : "Impossible de créer la campagne.",
-        ...(isValidationError ? {} : { details }),
-      },
-      {
-        status: isValidationError ? 400 : 500,
-      }
+      { error: "Impossible de créer la campagne." },
+      { status: 500 },
     );
   }
 }
