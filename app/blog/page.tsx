@@ -26,6 +26,14 @@ const articles = [
       "Évitez de surcharger le visuel. Vérifiez sa lisibilité et consultez les consignes de format communiquées pour votre campagne.",
     ],
   },
+  {
+    category: "Préparer sa campagne",
+    title: "Définir son objectif avant de choisir ses écrans",
+    paragraphs: [
+      "Avant de préparer une campagne, précisez ce que vous souhaitez faire connaître et à quel public vous souhaitez vous adresser.",
+      "Cet objectif vous aidera à réfléchir aux zones pertinentes et à préparer un message simple, adapté à votre communication.",
+    ],
+  },
 ];
 
 export default function BlogPage() {
