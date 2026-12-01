@@ -39,7 +39,9 @@ function offlinePlaylistKey(deviceId: string) {
 
 function isValidPlaylistItem(value: unknown): value is PlaylistItem {
   if (!value || typeof value !== "object") return false;
+
   const item = value as Partial<PlaylistItem>;
+
   return Boolean(
     item.id &&
       item.media &&
@@ -54,7 +56,9 @@ function readOfflinePlaylist(deviceId: string): OfflinePlaylistSnapshot | null {
   try {
     const raw = localStorage.getItem(offlinePlaylistKey(deviceId));
     if (!raw) return null;
+
     const snapshot = JSON.parse(raw) as Partial<OfflinePlaylistSnapshot>;
+
     if (
       !Array.isArray(snapshot.items) ||
       snapshot.items.length === 0 ||
@@ -62,6 +66,7 @@ function readOfflinePlaylist(deviceId: string): OfflinePlaylistSnapshot | null {
     ) {
       return null;
     }
+
     return {
       orientation:
         typeof snapshot.orientation === "string"
@@ -86,7 +91,11 @@ function saveOfflinePlaylist(
   try {
     localStorage.setItem(
       offlinePlaylistKey(deviceId),
-      JSON.stringify({ items, orientation, savedAt: new Date().toISOString() })
+      JSON.stringify({
+        items,
+        orientation,
+        savedAt: new Date().toISOString(),
+      })
     );
   } catch (error) {
     console.warn("Impossible de sauvegarder la playlist hors ligne :", error);
@@ -107,22 +116,27 @@ async function updateWorkerPlaylist(urls: string[]): Promise<boolean> {
   try {
     const registration = await navigator.serviceWorker.ready;
     const worker = navigator.serviceWorker.controller || registration.active;
+
     if (!worker) return false;
 
     return await new Promise<boolean>((resolve) => {
       const channel = new MessageChannel();
       let settled = false;
+
       const finish = (result: boolean) => {
         if (settled) return;
+
         settled = true;
         clearTimeout(timeout);
         channel.port1.close();
         resolve(result);
       };
+
       const timeout = setTimeout(() => finish(false), 30000);
 
-      channel.port1.onmessage = (event) =>
+      channel.port1.onmessage = (event) => {
         finish(event.data?.allCached === true);
+      };
 
       try {
         worker.postMessage(
@@ -155,6 +169,7 @@ function savePendingLogs(logs: any[]) {
       payload: entry?.payload,
       queuedAt: entry?.queuedAt,
     }));
+
     localStorage.setItem(PENDING_LOGS_KEY, JSON.stringify(sanitized));
   } catch (err) {
     console.warn("Impossible de sauvegarder les logs en attente :", err);
@@ -163,7 +178,12 @@ function savePendingLogs(logs: any[]) {
 
 function queuePendingLog(payload: unknown) {
   const logs = getPendingLogs();
-  logs.push({ payload, queuedAt: new Date().toISOString() });
+
+  logs.push({
+    payload,
+    queuedAt: new Date().toISOString(),
+  });
+
   savePendingLogs(logs);
   console.log("Log playback mis en file d'attente (hors ligne) :", payload);
 }
@@ -178,6 +198,7 @@ async function flushPendingLogs(
   if (logs.length === 0) return;
 
   const remaining: typeof logs = [];
+
   for (const entry of logs) {
     if (entry?.payload?.deviceId !== deviceId) {
       remaining.push(entry);
@@ -193,6 +214,7 @@ async function flushPendingLogs(
         },
         body: JSON.stringify(entry.payload),
       });
+
       if (!response.ok) remaining.push(entry);
     } catch {
       remaining.push(entry);
@@ -201,6 +223,7 @@ async function flushPendingLogs(
 
   // Supprime aussi la clé présente dans d'anciennes entrées stockées.
   savePendingLogs(remaining);
+
   if (remaining.length !== logs.length) {
     console.log(
       "Logs en attente envoyés :",
@@ -225,7 +248,8 @@ export default function PlayerView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [screenOrientation, setScreenOrientation] = useState<string>("landscape");
+  const [screenOrientation, setScreenOrientation] =
+    useState<string>("landscape");
   const [needsRotation, setNeedsRotation] = useState(false);
 
   useEffect(() => {
@@ -240,7 +264,6 @@ export default function PlayerView() {
     };
 
     checkRotation();
-
     window.addEventListener("resize", checkRotation);
 
     return () => {
@@ -250,7 +273,6 @@ export default function PlayerView() {
 
   const itemsRef = useRef<PlaylistItem[]>([]);
   const currentIndexRef = useRef(0);
-
   const startTimeRef = useRef<Date | null>(null);
 
   const imageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -280,17 +302,19 @@ export default function PlayerView() {
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) {
-      console.warn("Service Worker non supporte sur ce navigateur.");
+      console.warn("Service Worker non supporté sur ce navigateur.");
       return;
     }
 
     navigator.serviceWorker
       .register("/sw-player.js")
       .then((registration) => {
-        console.log("Service Worker enregistre :", registration.scope);
+        console.log("Service Worker enregistré :", registration.scope);
+
         navigator.serviceWorker.ready.then((readyRegistration) => {
           const worker =
             navigator.serviceWorker.controller || readyRegistration.active;
+
           if (!worker) return;
 
           const assets = performance
@@ -299,6 +323,7 @@ export default function PlayerView() {
             .filter((url) => {
               try {
                 const parsed = new URL(url);
+
                 return (
                   parsed.origin === window.location.origin &&
                   parsed.pathname.startsWith("/_next/static/")
@@ -308,7 +333,10 @@ export default function PlayerView() {
               }
             });
 
-          worker.postMessage({ type: "CACHE_PLAYER_SHELL", assets });
+          worker.postMessage({
+            type: "CACHE_PLAYER_SHELL",
+            assets,
+          });
         });
       })
       .catch((err) => {
@@ -317,7 +345,7 @@ export default function PlayerView() {
 
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().then((granted) => {
-        console.log("Stockage persistant accorde :", granted);
+        console.log("Stockage persistant accordé :", granted);
       });
     }
   }, []);
@@ -403,9 +431,7 @@ export default function PlayerView() {
    */
 
   const fetchPlaylist = useCallback(async () => {
-    if (!deviceId || !playerKey) {
-      return;
-    }
+    if (!deviceId || !playerKey) return;
 
     try {
       const response = await fetch(
@@ -431,17 +457,16 @@ export default function PlayerView() {
         itemsRef.current = [];
         setCurrentIndex(0);
         currentIndexRef.current = 0;
+
         clearOfflinePlaylist(deviceId);
         void updateWorkerPlaylist([]);
-        setError("Aucune publicité active actuellement");
 
+        setError("Aucune publicité active actuellement");
         return;
       }
 
       if (!response.ok) {
-        throw new Error(
-          `Playlist API error: ${response.status}`
-        );
+        throw new Error(`Playlist API error: ${response.status}`);
       }
 
       const data = await response.json();
@@ -455,58 +480,79 @@ export default function PlayerView() {
         ? data.playlist.items
         : [];
 
-      const playlistItems: PlaylistItem[] =
-        rawPlaylistItems.filter(
-          (item: unknown): item is PlaylistItem => {
-            if (!item || typeof item !== "object") {
-              return false;
-            }
+      const playlistItems: PlaylistItem[] = rawPlaylistItems.filter(
+        (item: unknown): item is PlaylistItem => {
+          if (!item || typeof item !== "object") return false;
 
-            const playlistItem =
-              item as Partial<PlaylistItem>;
+          const playlistItem = item as Partial<PlaylistItem>;
 
-            return Boolean(
-              playlistItem.id &&
-                playlistItem.media &&
-                playlistItem.media.id &&
-                playlistItem.media.fileUrl &&
-                playlistItem.media.fileType
-            );
-          }
-        );
+          return Boolean(
+            playlistItem.id &&
+              playlistItem.media &&
+              playlistItem.media.id &&
+              playlistItem.media.fileUrl &&
+              playlistItem.media.fileType
+          );
+        }
+      );
 
       console.log("Playlist reçue :", {
         total: rawPlaylistItems.length,
         valides: playlistItems.length,
-        invalides:
-          rawPlaylistItems.length - playlistItems.length,
+        invalides: rawPlaylistItems.length - playlistItems.length,
       });
 
-      /**
-       * Playlist non vide : on ne remplace l'ancienne qu'après
-       * confirmation que les nouveaux médias sont disponibles hors ligne.
-       */
       if (playlistItems.length > 0) {
         const previousItems = itemsRef.current;
         const previousIndex = currentIndexRef.current;
         const oldSignature = playlistSignature(previousItems);
         const newSignature = playlistSignature(playlistItems);
         const mediaUrls = playlistItems.map((item) => item.media.fileUrl);
-        const allMediaCached = await updateWorkerPlaylist(mediaUrls);
+        const playlistChanged = newSignature !== oldSignature;
 
-        if (
-          previousItems.length > 0 &&
-          newSignature !== oldSignature &&
-          !allMediaCached
-        ) {
-          console.warn(
-            "Nouvelle playlist différée : préchargement des médias incomplet."
-          );
-          setError("");
-          return;
+        /*
+         * Au premier lancement, on affiche tout de suite la playlist
+         * et on met les fichiers en cache en arrière-plan.
+         *
+         * Si une playlist est déjà en lecture, on conserve l'ancienne
+         * jusqu'à ce que les nouveaux médias soient disponibles.
+         */
+        const mustKeepCurrentPlaylistUntilCached =
+          previousItems.length > 0 && playlistChanged;
+
+        let allMediaCached = false;
+        const cachePromise = updateWorkerPlaylist(mediaUrls);
+
+        if (mustKeepCurrentPlaylistUntilCached) {
+          allMediaCached = await cachePromise;
+
+          if (!allMediaCached) {
+            console.warn(
+              "Nouvelle playlist différée : préchargement des médias incomplet."
+            );
+            setError("");
+            return;
+          }
+        } else {
+          void cachePromise
+            .then((cached) => {
+              if (cached && deviceId) {
+                saveOfflinePlaylist(
+                  deviceId,
+                  playlistItems,
+                  playlistOrientation
+                );
+              }
+            })
+            .catch((cacheError) => {
+              console.warn(
+                "Erreur de mise en cache en arrière-plan :",
+                cacheError
+              );
+            });
         }
 
-        if (newSignature !== oldSignature) {
+        if (playlistChanged) {
           const currentItemId = previousItems[previousIndex]?.id;
           const foundIndex = playlistItems.findIndex(
             (item) => item.id === currentItemId
@@ -520,9 +566,15 @@ export default function PlayerView() {
         }
 
         setScreenOrientation(playlistOrientation);
-        if (allMediaCached) {
-          saveOfflinePlaylist(deviceId, playlistItems, playlistOrientation);
+
+        if (allMediaCached && deviceId) {
+          saveOfflinePlaylist(
+            deviceId,
+            playlistItems,
+            playlistOrientation
+          );
         }
+
         setError("");
         return;
       }
@@ -543,17 +595,16 @@ export default function PlayerView() {
       itemsRef.current = [];
       setCurrentIndex(0);
       currentIndexRef.current = 0;
+
       clearOfflinePlaylist(deviceId);
       void updateWorkerPlaylist([]);
+
       setError("Aucune playlist active");
     } catch (err) {
       console.error("Erreur playlist :", err);
 
-      /**
-       * On ne remplace pas une playlist fonctionnelle
-       * par un écran d'erreur à cause d'une erreur réseau
-       * temporaire.
-       */
+      // Ne pas remplacer une playlist en cours par un écran d'erreur
+      // à cause d'une erreur réseau temporaire.
       if (itemsRef.current.length === 0) {
         setError("Erreur de connexion au serveur");
       }
@@ -576,6 +627,7 @@ export default function PlayerView() {
   useEffect(() => {
     if (deviceId) {
       const cached = readOfflinePlaylist(deviceId);
+
       if (cached) {
         itemsRef.current = cached.items;
         setItems(cached.items);
@@ -584,9 +636,13 @@ export default function PlayerView() {
         setScreenOrientation(cached.orientation);
         setError("");
 
+        // Afficher la playlist locale immédiatement pendant la synchronisation.
+        setLoading(false);
+
         navigator.serviceWorker?.ready.then((registration) => {
           const worker =
             navigator.serviceWorker.controller || registration.active;
+
           worker?.postMessage({
             type: "SET_PLAYLIST_URLS",
             urls: cached.items.map((item) => item.media.fileUrl),
@@ -595,29 +651,29 @@ export default function PlayerView() {
       }
     }
 
-    fetchPlaylist();
+    void fetchPlaylist();
 
     const interval = setInterval(() => {
-      fetchPlaylist();
+      void fetchPlaylist();
     }, PLAYLIST_REFRESH_MS);
 
     return () => {
       clearInterval(interval);
     };
-  }, [fetchPlaylist]);
+  }, [deviceId, fetchPlaylist]);
 
   useEffect(() => {
-    flushPendingLogs(playerKey, deviceId);
+    void flushPendingLogs(playerKey, deviceId);
 
     const handleOnline = () => {
-      console.log("Connexion retablie : envoi des logs en attente");
-      flushPendingLogs(playerKey, deviceId);
+      console.log("Connexion rétablie : envoi des logs en attente");
+      void flushPendingLogs(playerKey, deviceId);
     };
 
     window.addEventListener("online", handleOnline);
 
     const flushInterval = setInterval(() => {
-      flushPendingLogs(playerKey, deviceId);
+      void flushPendingLogs(playerKey, deviceId);
     }, 30000);
 
     return () => {
@@ -633,41 +689,31 @@ export default function PlayerView() {
    */
 
   useEffect(() => {
-    if (!deviceId || !playerKey) {
-      return;
-    }
+    if (!deviceId || !playerKey) return;
 
     const sendHeartbeat = async () => {
       try {
-        const response = await fetch(
-          "/api/player/heartbeat",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Player-Key": playerKey,
-            },
-            body: JSON.stringify({
-              deviceId,
-            }),
-          }
-        );
+        const response = await fetch("/api/player/heartbeat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Player-Key": playerKey,
+          },
+          body: JSON.stringify({ deviceId }),
+        });
 
         if (!response.ok) {
-          console.warn(
-            "Heartbeat refusé :",
-            response.status
-          );
+          console.warn("Heartbeat refusé :", response.status);
         }
       } catch (err) {
         console.error("Heartbeat error :", err);
       }
     };
 
-    sendHeartbeat();
+    void sendHeartbeat();
 
     const interval = setInterval(() => {
-      sendHeartbeat();
+      void sendHeartbeat();
     }, HEARTBEAT_INTERVAL_MS);
 
     return () => {
@@ -691,17 +737,12 @@ export default function PlayerView() {
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(
-        Boolean(document.fullscreenElement)
-      );
+      setIsFullscreen(Boolean(document.fullscreenElement));
     };
 
     handleFullscreenChange();
 
-    document.addEventListener(
-      "fullscreenchange",
-      handleFullscreenChange
-    );
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
 
     return () => {
       document.removeEventListener(
@@ -714,18 +755,10 @@ export default function PlayerView() {
   const goFullscreen = useCallback(() => {
     const element = containerRef.current;
 
-    if (!element) {
-      return;
-    }
-
-    if (document.fullscreenElement) {
-      return;
-    }
+    if (!element || document.fullscreenElement) return;
 
     if (!document.fullscreenEnabled) {
-      console.warn(
-        "Le plein écran n'est pas disponible."
-      );
+      console.warn("Le plein écran n'est pas disponible.");
       return;
     }
 
@@ -744,28 +777,23 @@ export default function PlayerView() {
    */
 
   useEffect(() => {
-    if (items.length < 2) {
-      return;
-    }
+    if (items.length < 2) return;
 
-    const nextIndex =
-      (currentIndex + 1) % items.length;
-
+    const nextIndex = (currentIndex + 1) % items.length;
     const nextItem = items[nextIndex];
 
-    if (!nextItem?.media?.fileUrl) {
-      return;
-    }
+    if (!nextItem?.media?.fileUrl) return;
 
     if (nextItem.media.fileType === "video") {
       const video = document.createElement("video");
 
       video.src = nextItem.media.fileUrl;
-      video.preload = "auto";
+      // Ne charger que les métadonnées de la prochaine vidéo :
+      // éviter de concurrencer le téléchargement du média courant.
+      video.preload = "metadata";
       video.muted = true;
       video.defaultMuted = true;
       video.playsInline = true;
-
       video.load();
 
       return () => {
@@ -793,92 +821,61 @@ export default function PlayerView() {
       status: PlaybackStatus,
       sessionId: number
     ) => {
-      /**
-       * Une session ne peut être loggée qu'une seule fois.
-       */
       if (loggedSessionRef.current === sessionId) {
-        console.warn(
-          "Playback log ignoré : session déjà enregistrée",
-          {
-            sessionId,
-            mediaId: item.media.id,
-            status,
-          }
-        );
+        console.warn("Playback log ignoré : session déjà enregistrée", {
+          sessionId,
+          mediaId: item.media.id,
+          status,
+        });
 
         return;
       }
 
       if (!deviceId || !playerKey) {
-        console.warn(
-          "Playback log ignoré : player non identifié"
-        );
-
+        console.warn("Playback log ignoré : player non identifié");
         return;
       }
 
-      /**
-       * Verrouillage immédiat avant le fetch.
-       */
+      // Verrouillage immédiat avant le fetch.
       loggedSessionRef.current = sessionId;
 
       const payload = {
-          deviceId,
-          playlistItemId: item.id,
-          mediaId: item.media.id,
+        deviceId,
+        playlistItemId: item.id,
+        mediaId: item.media.id,
         startedAt: startedAt.toISOString(),
         endedAt: new Date().toISOString(),
-        durationSeconds: Math.max(
-          0,
-          Math.round(duration)
-        ),
+        durationSeconds: Math.max(0, Math.round(duration)),
         status,
       };
 
       try {
-        console.log(
-          "Envoi playback log :",
-          payload
-        );
+        console.log("Envoi playback log :", payload);
 
-        const response = await fetch(
-          "/api/player/log",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Player-Key": playerKey,
-            },
-            body: JSON.stringify(payload),
-          }
-        );
+        const response = await fetch("/api/player/log", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Player-Key": playerKey,
+          },
+          body: JSON.stringify(payload),
+        });
 
-        const responseText =
-          await response.text();
+        const responseText = await response.text();
 
         if (!response.ok) {
-          console.error(
-            "Erreur playback log :",
-            {
-              status: response.status,
-              response: responseText,
-              payload,
-            }
-          );
+          console.error("Erreur playback log :", {
+            status: response.status,
+            response: responseText,
+            payload,
+          });
 
           return;
         }
 
-        console.log(
-          "Playback log enregistré :",
-          responseText
-        );
+        console.log("Playback log enregistré :", responseText);
       } catch (err) {
-        console.error(
-          "Erreur réseau playback log :",
-          err
-        );
-
+        console.error("Erreur réseau playback log :", err);
         queuePendingLog(payload);
       }
     },
@@ -898,68 +895,39 @@ export default function PlayerView() {
       status: PlaybackStatus,
       startedAt?: Date | null
     ) => {
-      /**
-       * Ignore un ancien événement.
-       */
-      if (
-        sessionId !==
-        playbackSessionRef.current
-      ) {
-        console.warn(
-          "Événement ignoré : ancienne session",
-          {
-            sessionId,
-            currentSession:
-              playbackSessionRef.current,
-            media: item.media.name,
-          }
-        );
+      if (sessionId !== playbackSessionRef.current) {
+        console.warn("Événement ignoré : ancienne session", {
+          sessionId,
+          currentSession: playbackSessionRef.current,
+          media: item.media.name,
+        });
 
         return;
       }
 
-      /**
-       * Une seule transition à la fois.
-       */
       if (transitionLockRef.current) {
-        console.warn(
-          "Transition ignorée : déjà en cours",
-          {
-            sessionId,
-            media: item.media.name,
-            status,
-          }
-        );
+        console.warn("Transition ignorée : déjà en cours", {
+          sessionId,
+          media: item.media.name,
+          status,
+        });
 
         return;
       }
 
       transitionLockRef.current = true;
-
       clearPlaybackTimers();
 
       const actualStartedAt =
-        startedAt ??
-        startTimeRef.current ??
-        new Date();
+        startedAt ?? startTimeRef.current ?? new Date();
 
       const elapsedDuration = Math.max(
         0,
-        (Date.now() -
-          actualStartedAt.getTime()) /
-          1000
+        (Date.now() - actualStartedAt.getTime()) / 1000
       );
 
-      const configuredDuration =
-        getDurationSeconds(item);
+      const configuredDuration = getDurationSeconds(item);
 
-      /**
-       * Pour une diffusion validée, on enregistre
-       * la durée configurée de la publicité.
-       *
-       * Pour les erreurs/interruption, on conserve
-       * la durée réellement observée.
-       */
       const duration =
         status === "PLAYED"
           ? configuredDuration
@@ -980,45 +948,22 @@ export default function PlayerView() {
         sessionId
       );
 
-      /**
-       * Pendant l'appel réseau, la session peut
-       * avoir été remplacée.
-       */
-      if (
-        sessionId !==
-        playbackSessionRef.current
-      ) {
-        return;
-      }
+      if (sessionId !== playbackSessionRef.current) return;
 
       startTimeRef.current = null;
-
-      /**
-       * Nouvelle session pour le prochain média.
-       */
       playbackSessionRef.current += 1;
       transitionLockRef.current = false;
       loggedSessionRef.current = null;
 
-      const totalItems =
-        itemsRef.current.length;
+      const totalItems = itemsRef.current.length;
 
-      if (totalItems === 0) {
-        return;
-      }
+      if (totalItems === 0) return;
 
       setCurrentIndex((previousIndex) => {
-        return (
-          (previousIndex + 1) %
-          totalItems
-        );
+        return (previousIndex + 1) % totalItems;
       });
     },
-    [
-      clearPlaybackTimers,
-      getDurationSeconds,
-      logPlayback,
-    ]
+    [clearPlaybackTimers, getDurationSeconds, logPlayback]
   );
 
   /**
@@ -1034,33 +979,22 @@ export default function PlayerView() {
     loggedSessionRef.current = null;
     startTimeRef.current = null;
 
-    if (!currentItem) {
-      return;
-    }
+    if (!currentItem) return;
 
     playbackSessionRef.current += 1;
 
-    console.log(
-      "Nouvelle session média :",
-      {
-        sessionId:
-          playbackSessionRef.current,
-        itemId: currentItem.id,
-        mediaId:
-          currentItem.media.id,
-        media: currentItem.media.name,
-        type:
-          currentItem.media.fileType,
-      }
-    );
+    console.log("Nouvelle session média :", {
+      sessionId: playbackSessionRef.current,
+      itemId: currentItem.id,
+      mediaId: currentItem.media.id,
+      media: currentItem.media.name,
+      type: currentItem.media.fileType,
+    });
 
     return () => {
       clearPlaybackTimers();
     };
-  }, [
-    currentItem,
-    clearPlaybackTimers,
-  ]);
+  }, [currentItem, clearPlaybackTimers]);
 
   /**
    * ============================================================
@@ -1069,27 +1003,15 @@ export default function PlayerView() {
    */
 
   useEffect(() => {
-    if (!currentItem) {
-      return;
-    }
-
-    if (
-      currentItem.media.fileType ===
-      "video"
-    ) {
-      return;
-    }
+    if (!currentItem || currentItem.media.fileType === "video") return;
 
     const item = currentItem;
-    const sessionId =
-      playbackSessionRef.current;
-
+    const sessionId = playbackSessionRef.current;
     const startedAt = new Date();
 
     startTimeRef.current = startedAt;
 
-    const durationSeconds =
-      getDurationSeconds(item);
+    const durationSeconds = getDurationSeconds(item);
 
     console.log(
       "Image affichée :",
@@ -1101,37 +1023,24 @@ export default function PlayerView() {
       sessionId
     );
 
-    imageTimerRef.current =
-      setTimeout(() => {
-        if (
-          sessionId !==
-          playbackSessionRef.current
-        ) {
-          return;
-        }
+    imageTimerRef.current = setTimeout(() => {
+      if (sessionId !== playbackSessionRef.current) return;
 
-        finishCurrentItem(
-          item,
-          sessionId,
-          "PLAYED",
-          startedAt
-        );
-      }, durationSeconds * 1000);
+      void finishCurrentItem(
+        item,
+        sessionId,
+        "PLAYED",
+        startedAt
+      );
+    }, durationSeconds * 1000);
 
     return () => {
       if (imageTimerRef.current) {
-        clearTimeout(
-          imageTimerRef.current
-        );
-
+        clearTimeout(imageTimerRef.current);
         imageTimerRef.current = null;
       }
     };
-  }, [
-    currentItem,
-    finishCurrentItem,
-    getDurationSeconds,
-  ]);
+  }, [currentItem, finishCurrentItem, getDurationSeconds]);
 
   /**
    * ============================================================
@@ -1140,36 +1049,19 @@ export default function PlayerView() {
    */
 
   useEffect(() => {
-    if (!currentItem) {
-      return;
-    }
+    if (!currentItem || currentItem.media.fileType !== "video") return;
 
-    if (
-      currentItem.media.fileType !==
-      "video"
-    ) {
-      return;
-    }
-
-    const sessionId =
-      playbackSessionRef.current;
-
+    const sessionId = playbackSessionRef.current;
     const video = videoRef.current;
 
-    if (!video) {
-      return;
-    }
+    if (!video) return;
 
     let cancelled = false;
 
     const playVideo = async () => {
-      if (cancelled) {
-        return;
-      }
-
       if (
-        sessionId !==
-        playbackSessionRef.current
+        cancelled ||
+        sessionId !== playbackSessionRef.current
       ) {
         return;
       }
@@ -1182,9 +1074,7 @@ export default function PlayerView() {
 
         await video.play();
       } catch (playError) {
-        if (cancelled) {
-          return;
-        }
+        if (cancelled) return;
 
         if (
           playError instanceof DOMException &&
@@ -1193,39 +1083,27 @@ export default function PlayerView() {
           return;
         }
 
-        console.warn(
-          "Impossible de démarrer la vidéo :",
-          playError
-        );
+        console.warn("Impossible de démarrer la vidéo :", playError);
       }
     };
 
     const handleCanPlay = () => {
-      playVideo();
+      void playVideo();
     };
 
-    if (
-      video.readyState >=
-      HTMLMediaElement.HAVE_FUTURE_DATA
-    ) {
-      playVideo();
+    if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      void playVideo();
     } else {
-      video.addEventListener(
-        "canplay",
-        handleCanPlay,
-        { once: true }
-      );
+      video.addEventListener("canplay", handleCanPlay, {
+        once: true,
+      });
 
       video.load();
     }
 
     return () => {
       cancelled = true;
-
-      video.removeEventListener(
-        "canplay",
-        handleCanPlay
-      );
+      video.removeEventListener("canplay", handleCanPlay);
     };
   }, [currentItem]);
 
@@ -1251,9 +1129,7 @@ export default function PlayerView() {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
         <div className="text-center">
-          <div className="mb-4 text-2xl font-bold">
-            Player SeetuAds
-          </div>
+          <div className="mb-4 text-2xl font-bold">Player SeetuAds</div>
 
           <div className="text-lg text-red-400">
             Paramètres manquants
@@ -1277,9 +1153,7 @@ export default function PlayerView() {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
         <div className="text-center">
-          <div className="text-2xl">
-            Chargement de SeetuAds...
-          </div>
+          <div className="text-2xl">Chargement de SeetuAds...</div>
 
           <div className="mt-3 text-sm text-gray-500">
             Connexion au serveur Player
@@ -1295,16 +1169,11 @@ export default function PlayerView() {
    * ============================================================
    */
 
-  if (
-    error &&
-    items.length === 0
-  ) {
+  if (error && items.length === 0) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
         <div className="text-center">
-          <div className="mb-4 text-2xl">
-            {error}
-          </div>
+          <div className="mb-4 text-2xl">{error}</div>
 
           <div className="text-sm text-gray-500">
             Synchronisation automatique toutes les 5 secondes...
@@ -1356,31 +1225,7 @@ export default function PlayerView() {
         </button>
       )}
 
-      {currentItem && (
-        <div className="absolute inset-0 -z-10 overflow-hidden">
-          {currentItem.media.fileType === "video" ? (
-            <video
-              key={"bg-" + currentItem.id}
-              src={currentItem.media.fileUrl}
-              muted
-              playsInline
-              autoPlay
-              loop
-              className="h-full w-full scale-110 object-cover opacity-70 blur-2xl"
-            />
-          ) : (
-            <img
-              key={"bg-" + currentItem.id}
-              src={currentItem.media.fileUrl}
-              alt=""
-              className="h-full w-full scale-110 object-cover opacity-70 blur-2xl"
-            />
-          )}
-        </div>
-      )}
-
-      {currentItem?.media.fileType ===
-      "video" ? (
+      {currentItem?.media.fileType === "video" ? (
         <video
           ref={videoRef}
           key={currentItem.id}
@@ -1390,31 +1235,26 @@ export default function PlayerView() {
           preload="auto"
           className="relative z-10 h-full w-full object-contain"
           onLoadedMetadata={(event) => {
-            const video =
-              event.currentTarget;
+            const video = event.currentTarget;
 
             const physicalDuration =
-              Number.isFinite(
-                video.duration
-              ) && video.duration > 0
+              Number.isFinite(video.duration) && video.duration > 0
                 ? video.duration
                 : 0;
 
             const configuredDuration =
-              getDurationSeconds(
-                currentItem
-              );
+              getDurationSeconds(currentItem);
 
-            console.log(
-              "Métadonnées vidéo :",
-              {
-                media:
-                  currentItem.media.name,
-                duration:
-                  physicalDuration,
-                configuredDuration,
-              }
-            );
+            console.log("Métadonnées vidéo :", {
+              media: currentItem.media.name,
+              duration: physicalDuration,
+              configuredDuration,
+              sourceWidth: video.videoWidth,
+              sourceHeight: video.videoHeight,
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+              devicePixelRatio: window.devicePixelRatio,
+            });
 
             video.muted = true;
             video.defaultMuted = true;
@@ -1422,62 +1262,28 @@ export default function PlayerView() {
           }}
           onPlay={(event) => {
             const item = currentItem;
-            const sessionId =
-              playbackSessionRef.current;
+            const sessionId = playbackSessionRef.current;
 
-            if (!item) {
-              return;
-            }
+            if (!item || item.media.fileType !== "video") return;
 
-            if (
-              item.media.fileType !==
-              "video"
-            ) {
-              return;
-            }
-
-            /**
-             * onPlay peut être déclenché plusieurs fois
-             * pendant les boucles.
-             *
-             * Le démarrage de la session ne doit avoir
-             * lieu qu'une seule fois.
-             */
-            if (startTimeRef.current) {
-              return;
-            }
+            // Le démarrage d'une session ne doit avoir lieu qu'une fois.
+            if (startTimeRef.current) return;
 
             const startedAt = new Date();
-
-            startTimeRef.current =
-              startedAt;
+            startTimeRef.current = startedAt;
 
             const physicalDuration =
-              Number.isFinite(
-                event.currentTarget.duration
-              ) &&
-              event.currentTarget
-                .duration > 0
-                ? event.currentTarget
-                    .duration
+              Number.isFinite(event.currentTarget.duration) &&
+              event.currentTarget.duration > 0
+                ? event.currentTarget.duration
                 : 0;
 
-            const configuredDuration =
-              getDurationSeconds(item);
+            const configuredDuration = getDurationSeconds(item);
 
-            /**
-             * Watchdog de sécurité.
-             *
-             * Il ne sert pas à terminer une vidéo normale.
-             * Il protège uniquement contre une vidéo bloquée.
-             */
             const watchdogSeconds = Math.max(
               VIDEO_WATCHDOG_MIN_SECONDS,
               Math.ceil(
-                Math.max(
-                  physicalDuration,
-                  configuredDuration
-                )
+                Math.max(physicalDuration, configuredDuration)
               ) + VIDEO_WATCHDOG_EXTRA_SECONDS
             );
 
@@ -1489,45 +1295,26 @@ export default function PlayerView() {
               "secondes"
             );
 
-            if (
-              watchdogTimerRef.current
-            ) {
-              clearTimeout(
-                watchdogTimerRef.current
-              );
+            if (watchdogTimerRef.current) {
+              clearTimeout(watchdogTimerRef.current);
             }
 
-            watchdogTimerRef.current =
-              setTimeout(() => {
-                if (
-                  sessionId !==
-                  playbackSessionRef.current
-                ) {
-                  return;
-                }
+            watchdogTimerRef.current = setTimeout(() => {
+              if (sessionId !== playbackSessionRef.current) return;
 
-                console.warn(
-                  "Watchdog vidéo déclenché :",
-                  item.media.name
-                );
+              console.warn(
+                "Watchdog vidéo déclenché :",
+                item.media.name
+              );
 
-                finishCurrentItem(
-                  item,
-                  sessionId,
-                  "FAILED",
-                  startedAt
-                );
-              }, watchdogSeconds * 1000);
+              void finishCurrentItem(
+                item,
+                sessionId,
+                "FAILED",
+                startedAt
+              );
+            }, watchdogSeconds * 1000);
 
-            /**
-             * Durée réellement facturée/diffusée.
-             *
-             * Exemple :
-             * vidéo physique = 10 s
-             * durée configurée = 15 s
-             *
-             * La vidéo boucle jusqu'à 15 s.
-             */
             console.log(
               "Durée de diffusion vidéo configurée :",
               item.media.name,
@@ -1535,115 +1322,65 @@ export default function PlayerView() {
               "secondes"
             );
 
-            if (
-              configuredDurationTimerRef.current
-            ) {
-              clearTimeout(
-                configuredDurationTimerRef.current
-              );
+            if (configuredDurationTimerRef.current) {
+              clearTimeout(configuredDurationTimerRef.current);
             }
 
-            configuredDurationTimerRef.current =
-              setTimeout(() => {
-                if (
-                  sessionId !==
-                  playbackSessionRef.current
-                ) {
-                  return;
-                }
+            configuredDurationTimerRef.current = setTimeout(() => {
+              if (sessionId !== playbackSessionRef.current) return;
 
-                console.log(
-                  "Durée configurée atteinte :",
-                  item.media.name
-                );
+              console.log(
+                "Durée configurée atteinte :",
+                item.media.name
+              );
 
-                finishCurrentItem(
-                  item,
-                  sessionId,
-                  "PLAYED",
-                  startedAt
-                );
-              }, configuredDuration * 1000);
+              void finishCurrentItem(
+                item,
+                sessionId,
+                "PLAYED",
+                startedAt
+              );
+            }, configuredDuration * 1000);
           }}
           onEnded={(event) => {
             const item = currentItem;
-            const sessionId =
-              playbackSessionRef.current;
+            const sessionId = playbackSessionRef.current;
+            const video = event.currentTarget;
 
-            const video =
-              event.currentTarget;
+            if (!item || item.media.fileType !== "video") return;
+            if (sessionId !== playbackSessionRef.current) return;
+            if (transitionLockRef.current) return;
 
-            if (!item) {
-              return;
-            }
-
-            if (
-              item.media.fileType !==
-              "video"
-            ) {
-              return;
-            }
-
-            if (
-              sessionId !==
-              playbackSessionRef.current
-            ) {
-              return;
-            }
-
-            if (
-              transitionLockRef.current
-            ) {
-              return;
-            }
-
-            const startedAt =
-              startTimeRef.current ??
-              new Date();
+            const startedAt = startTimeRef.current ?? new Date();
 
             const physicalDuration =
-              Number.isFinite(
-                video.duration
-              ) && video.duration > 0
+              Number.isFinite(video.duration) && video.duration > 0
                 ? video.duration
                 : DEFAULT_DURATION_SECONDS;
 
-            const targetDuration =
-              getDurationSeconds(item);
+            const targetDuration = getDurationSeconds(item);
 
             const elapsedSeconds =
-              (Date.now() -
-                startedAt.getTime()) /
-              1000;
+              (Date.now() - startedAt.getTime()) / 1000;
 
-            console.log(
-              "Vidéo terminée physiquement :",
-              {
-                media:
-                  item.media.name,
-                elapsedSeconds,
-                physicalDuration,
-                targetDuration,
-                sessionId,
-              }
-            );
+            console.log("Vidéo terminée physiquement :", {
+              media: item.media.name,
+              elapsedSeconds,
+              physicalDuration,
+              targetDuration,
+              sessionId,
+            });
 
-            /**
-             * Si la vidéo physique est plus courte
-             * que la durée configurée, on la reboucle.
-             */
-            if (
-              elapsedSeconds + 0.25 <
-              targetDuration
-            ) {
+            // Si la vidéo est plus courte que la durée configurée,
+            // la reboucler jusqu'à atteindre cette durée.
+            if (elapsedSeconds + 0.25 < targetDuration) {
               console.log(
                 "Vidéo plus courte que la durée configurée : boucle",
                 item.media.name
               );
 
               if (
-                sessionId !==
-                  playbackSessionRef.current ||
+                sessionId !== playbackSessionRef.current ||
                 transitionLockRef.current
               ) {
                 return;
@@ -1651,27 +1388,17 @@ export default function PlayerView() {
 
               video.currentTime = 0;
 
-              video
-                .play()
-                .catch((playError) => {
-                  console.warn(
-                    "Impossible de relancer la vidéo :",
-                    playError
-                  );
-                });
+              video.play().catch((playError) => {
+                console.warn(
+                  "Impossible de relancer la vidéo :",
+                  playError
+                );
+              });
 
               return;
             }
 
-            /**
-             * Si la durée cible est atteinte,
-             * le timer de durée configurée aura normalement
-             * déjà déclenché finishCurrentItem().
-             *
-             * Cette sécurité couvre les cas où onEnded arrive
-             * juste après la durée cible.
-             */
-            finishCurrentItem(
+            void finishCurrentItem(
               item,
               sessionId,
               "PLAYED",
@@ -1680,118 +1407,86 @@ export default function PlayerView() {
           }}
           onError={(event) => {
             const item = currentItem;
-            const sessionId =
-              playbackSessionRef.current;
+            const sessionId = playbackSessionRef.current;
 
-            if (!item) {
-              return;
-            }
+            if (!item) return;
 
             console.error(
               "Erreur lecture vidéo :",
               event.currentTarget.error
             );
 
-            if (
-              transitionLockRef.current
-            ) {
-              return;
+            if (transitionLockRef.current) return;
+
+            if (errorDelayTimerRef.current) {
+              clearTimeout(errorDelayTimerRef.current);
             }
 
-            if (
-              errorDelayTimerRef.current
-            ) {
-              clearTimeout(
-                errorDelayTimerRef.current
+            errorDelayTimerRef.current = setTimeout(() => {
+              if (sessionId !== playbackSessionRef.current) return;
+
+              void finishCurrentItem(
+                item,
+                sessionId,
+                "FAILED",
+                startTimeRef.current
               );
-            }
-
-            errorDelayTimerRef.current =
-              setTimeout(() => {
-                if (
-                  sessionId !==
-                  playbackSessionRef.current
-                ) {
-                  return;
-                }
-
-                finishCurrentItem(
-                  item,
-                  sessionId,
-                  "FAILED",
-                  startTimeRef.current
-                );
-              }, MEDIA_ERROR_DELAY_MS);
+            }, MEDIA_ERROR_DELAY_MS);
           }}
         />
       ) : currentItem ? (
         <img
           key={currentItem.id}
           src={currentItem.media.fileUrl}
-          alt={
-            currentItem.media.name ||
-            "SeetuAds"
-          }
+          alt={currentItem.media.name || "SeetuAds"}
           className="relative z-10 h-full w-full object-contain"
+          onLoad={(event) => {
+            const image = event.currentTarget;
+
+            console.log("Image chargée :", {
+              media: currentItem.media.name,
+              sourceWidth: image.naturalWidth,
+              sourceHeight: image.naturalHeight,
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+              devicePixelRatio: window.devicePixelRatio,
+            });
+          }}
           onError={(event) => {
             const item = currentItem;
-            const sessionId =
-              playbackSessionRef.current;
+            const sessionId = playbackSessionRef.current;
 
             console.error(
               "Erreur chargement image :",
               event.currentTarget
             );
 
-            if (
-              transitionLockRef.current
-            ) {
-              return;
+            if (transitionLockRef.current) return;
+
+            if (imageTimerRef.current) {
+              clearTimeout(imageTimerRef.current);
+              imageTimerRef.current = null;
             }
 
-            if (
-              imageTimerRef.current
-            ) {
-              clearTimeout(
-                imageTimerRef.current
+            if (errorDelayTimerRef.current) {
+              clearTimeout(errorDelayTimerRef.current);
+            }
+
+            errorDelayTimerRef.current = setTimeout(() => {
+              if (sessionId !== playbackSessionRef.current) return;
+
+              void finishCurrentItem(
+                item,
+                sessionId,
+                "FAILED",
+                startTimeRef.current
               );
-
-              imageTimerRef.current =
-                null;
-            }
-
-            if (
-              errorDelayTimerRef.current
-            ) {
-              clearTimeout(
-                errorDelayTimerRef.current
-              );
-            }
-
-            errorDelayTimerRef.current =
-              setTimeout(() => {
-                if (
-                  sessionId !==
-                  playbackSessionRef.current
-                ) {
-                  return;
-                }
-
-                finishCurrentItem(
-                  item,
-                  sessionId,
-                  "FAILED",
-                  startTimeRef.current
-                );
-              }, MEDIA_ERROR_DELAY_MS);
+            }, MEDIA_ERROR_DELAY_MS);
           }}
         />
       ) : (
-        <div className="text-white">
-          Aucun média à afficher
-        </div>
+        <div className="text-white">Aucun média à afficher</div>
       )}
     </div>
   );
 }
-
