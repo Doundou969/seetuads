@@ -164,7 +164,6 @@ function getPendingLogs(): any[] {
 
 function savePendingLogs(logs: any[]) {
   try {
-    // Migration des anciennes entrées : ne jamais conserver la clé du player.
     const sanitized = logs.map((entry) => ({
       payload: entry?.payload,
       queuedAt: entry?.queuedAt,
@@ -221,7 +220,6 @@ async function flushPendingLogs(
     }
   }
 
-  // Supprime aussi la clé présente dans d'anciennes entrées stockées.
   savePendingLogs(remaining);
 
   if (remaining.length !== logs.length) {
@@ -248,28 +246,10 @@ export default function PlayerView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(false);
   const [screenOrientation, setScreenOrientation] =
     useState<string>("landscape");
   const [needsRotation, setNeedsRotation] = useState(false);
-
-  useEffect(() => {
-    const checkRotation = () => {
-      const isWindowLandscape = window.innerWidth >= window.innerHeight;
-
-      if (screenOrientation === "portrait" && isWindowLandscape) {
-        setNeedsRotation(true);
-      } else {
-        setNeedsRotation(false);
-      }
-    };
-
-    checkRotation();
-    window.addEventListener("resize", checkRotation);
-
-    return () => {
-      window.removeEventListener("resize", checkRotation);
-    };
-  }, [screenOrientation]);
 
   const itemsRef = useRef<PlaylistItem[]>([]);
   const currentIndexRef = useRef(0);
@@ -281,24 +261,26 @@ export default function PlayerView() {
     useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /**
-   * Verrouille une transition afin d'éviter :
-   * - onEnded + timer
-   * - onError + watchdog
-   * - plusieurs événements simultanés
-   */
   const transitionLockRef = useRef(false);
-
-  /**
-   * Identifiant de la session de lecture actuelle.
-   * Tout événement provenant d'une ancienne session est ignoré.
-   */
   const playbackSessionRef = useRef(0);
-
-  /**
-   * Empêche plusieurs logs PLAYED/FAILED pour une même session.
-   */
   const loggedSessionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const checkRotation = () => {
+      const isWindowLandscape = window.innerWidth >= window.innerHeight;
+
+      setNeedsRotation(
+        screenOrientation === "portrait" && isWindowLandscape
+      );
+    };
+
+    checkRotation();
+    window.addEventListener("resize", checkRotation);
+
+    return () => {
+      window.removeEventListener("resize", checkRotation);
+    };
+  }, [screenOrientation]);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) {
@@ -343,7 +325,7 @@ export default function PlayerView() {
         console.error("Erreur enregistrement Service Worker :", err);
       });
 
-    if (navigator.storage && navigator.storage.persist) {
+    if (navigator.storage?.persist) {
       navigator.storage.persist().then((granted) => {
         console.log("Stockage persistant accordé :", granted);
       });
@@ -357,12 +339,6 @@ export default function PlayerView() {
   useEffect(() => {
     currentIndexRef.current = currentIndex;
   }, [currentIndex]);
-
-  /**
-   * ============================================================
-   * OUTILS
-   * ============================================================
-   */
 
   const getDurationSeconds = useCallback((item: PlaylistItem) => {
     if (
@@ -423,12 +399,6 @@ export default function PlayerView() {
       errorDelayTimerRef.current = null;
     }
   }, []);
-
-  /**
-   * ============================================================
-   * FETCH PLAYLIST
-   * ============================================================
-   */
 
   const fetchPlaylist = useCallback(async () => {
     if (!deviceId || !playerKey) return;
@@ -510,13 +480,6 @@ export default function PlayerView() {
         const mediaUrls = playlistItems.map((item) => item.media.fileUrl);
         const playlistChanged = newSignature !== oldSignature;
 
-        /*
-         * Au premier lancement, on affiche tout de suite la playlist
-         * et on met les fichiers en cache en arrière-plan.
-         *
-         * Si une playlist est déjà en lecture, on conserve l'ancienne
-         * jusqu'à ce que les nouveaux médias soient disponibles.
-         */
         const mustKeepCurrentPlaylistUntilCached =
           previousItems.length > 0 && playlistChanged;
 
@@ -579,9 +542,6 @@ export default function PlayerView() {
         return;
       }
 
-      /**
-       * Playlist vide.
-       */
       if (itemsRef.current.length > 0) {
         clearPlaybackTimers();
 
@@ -603,8 +563,6 @@ export default function PlayerView() {
     } catch (err) {
       console.error("Erreur playlist :", err);
 
-      // Ne pas remplacer une playlist en cours par un écran d'erreur
-      // à cause d'une erreur réseau temporaire.
       if (itemsRef.current.length === 0) {
         setError("Erreur de connexion au serveur");
       }
@@ -618,12 +576,6 @@ export default function PlayerView() {
     clearPlaybackTimers,
   ]);
 
-  /**
-   * ============================================================
-   * INITIALISATION + SYNCHRONISATION PLAYLIST
-   * ============================================================
-   */
-
   useEffect(() => {
     if (deviceId) {
       const cached = readOfflinePlaylist(deviceId);
@@ -635,8 +587,6 @@ export default function PlayerView() {
         currentIndexRef.current = 0;
         setScreenOrientation(cached.orientation);
         setError("");
-
-        // Afficher la playlist locale immédiatement pendant la synchronisation.
         setLoading(false);
 
         navigator.serviceWorker?.ready.then((registration) => {
@@ -682,12 +632,6 @@ export default function PlayerView() {
     };
   }, [deviceId, playerKey]);
 
-  /**
-   * ============================================================
-   * HEARTBEAT
-   * ============================================================
-   */
-
   useEffect(() => {
     if (!deviceId || !playerKey) return;
 
@@ -721,19 +665,7 @@ export default function PlayerView() {
     };
   }, [deviceId, playerKey]);
 
-  /**
-   * ============================================================
-   * CURRENT ITEM
-   * ============================================================
-   */
-
   const currentItem = items[currentIndex];
-
-  /**
-   * ============================================================
-   * FULLSCREEN
-   * ============================================================
-   */
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -745,10 +677,7 @@ export default function PlayerView() {
     document.addEventListener("fullscreenchange", handleFullscreenChange);
 
     return () => {
-      document.removeEventListener(
-        "fullscreenchange",
-        handleFullscreenChange
-      );
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
     };
   }, []);
 
@@ -770,12 +699,6 @@ export default function PlayerView() {
     });
   }, []);
 
-  /**
-   * ============================================================
-   * PRÉCHARGEMENT DU MEDIA SUIVANT
-   * ============================================================
-   */
-
   useEffect(() => {
     if (items.length < 2) return;
 
@@ -788,8 +711,6 @@ export default function PlayerView() {
       const video = document.createElement("video");
 
       video.src = nextItem.media.fileUrl;
-      // Ne charger que les métadonnées de la prochaine vidéo :
-      // éviter de concurrencer le téléchargement du média courant.
       video.preload = "metadata";
       video.muted = true;
       video.defaultMuted = true;
@@ -807,12 +728,6 @@ export default function PlayerView() {
     image.src = nextItem.media.fileUrl;
   }, [items, currentIndex]);
 
-  /**
-   * ============================================================
-   * LOG PLAYBACK
-   * ============================================================
-   */
-
   const logPlayback = useCallback(
     async (
       item: PlaylistItem,
@@ -827,7 +742,6 @@ export default function PlayerView() {
           mediaId: item.media.id,
           status,
         });
-
         return;
       }
 
@@ -836,7 +750,6 @@ export default function PlayerView() {
         return;
       }
 
-      // Verrouillage immédiat avant le fetch.
       loggedSessionRef.current = sessionId;
 
       const payload = {
@@ -869,7 +782,6 @@ export default function PlayerView() {
             response: responseText,
             payload,
           });
-
           return;
         }
 
@@ -881,12 +793,6 @@ export default function PlayerView() {
     },
     [deviceId, playerKey]
   );
-
-  /**
-   * ============================================================
-   * PASSAGE AU MEDIA SUIVANT
-   * ============================================================
-   */
 
   const finishCurrentItem = useCallback(
     async (
@@ -901,7 +807,6 @@ export default function PlayerView() {
           currentSession: playbackSessionRef.current,
           media: item.media.name,
         });
-
         return;
       }
 
@@ -911,7 +816,6 @@ export default function PlayerView() {
           media: item.media.name,
           status,
         });
-
         return;
       }
 
@@ -927,7 +831,6 @@ export default function PlayerView() {
       );
 
       const configuredDuration = getDurationSeconds(item);
-
       const duration =
         status === "PLAYED"
           ? configuredDuration
@@ -956,7 +859,6 @@ export default function PlayerView() {
       loggedSessionRef.current = null;
 
       const totalItems = itemsRef.current.length;
-
       if (totalItems === 0) return;
 
       setCurrentIndex((previousIndex) => {
@@ -965,12 +867,6 @@ export default function PlayerView() {
     },
     [clearPlaybackTimers, getDurationSeconds, logPlayback]
   );
-
-  /**
-   * ============================================================
-   * NOUVELLE SESSION MEDIA
-   * ============================================================
-   */
 
   useEffect(() => {
     clearPlaybackTimers();
@@ -996,12 +892,6 @@ export default function PlayerView() {
     };
   }, [currentItem, clearPlaybackTimers]);
 
-  /**
-   * ============================================================
-   * LECTURE DES IMAGES
-   * ============================================================
-   */
-
   useEffect(() => {
     if (!currentItem || currentItem.media.fileType === "video") return;
 
@@ -1026,12 +916,7 @@ export default function PlayerView() {
     imageTimerRef.current = setTimeout(() => {
       if (sessionId !== playbackSessionRef.current) return;
 
-      void finishCurrentItem(
-        item,
-        sessionId,
-        "PLAYED",
-        startedAt
-      );
+      void finishCurrentItem(item, sessionId, "PLAYED", startedAt);
     }, durationSeconds * 1000);
 
     return () => {
@@ -1041,12 +926,6 @@ export default function PlayerView() {
       }
     };
   }, [currentItem, finishCurrentItem, getDurationSeconds]);
-
-  /**
-   * ============================================================
-   * LANCEMENT AUTOMATIQUE DES VIDEOS
-   * ============================================================
-   */
 
   useEffect(() => {
     if (!currentItem || currentItem.media.fileType !== "video") return;
@@ -1067,10 +946,9 @@ export default function PlayerView() {
       }
 
       try {
-        video.muted = true;
-        video.defaultMuted = true;
-        video.volume = 0;
-        video.playsInline = true;
+        video.muted = !audioEnabled;
+        video.defaultMuted = !audioEnabled;
+        video.volume = audioEnabled ? 1 : 0;
 
         await video.play();
       } catch (playError) {
@@ -1097,7 +975,6 @@ export default function PlayerView() {
       video.addEventListener("canplay", handleCanPlay, {
         once: true,
       });
-
       video.load();
     }
 
@@ -1105,13 +982,7 @@ export default function PlayerView() {
       cancelled = true;
       video.removeEventListener("canplay", handleCanPlay);
     };
-  }, [currentItem]);
-
-  /**
-   * ============================================================
-   * NETTOYAGE GENERAL
-   * ============================================================
-   */
+  }, [currentItem, audioEnabled]);
 
   useEffect(() => {
     return () => {
@@ -1119,22 +990,49 @@ export default function PlayerView() {
     };
   }, [clearPlaybackTimers]);
 
-  /**
-   * ============================================================
-   * PARAMETRES MANQUANTS
-   * ============================================================
-   */
+  const handleAudioToggle = async (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    event.stopPropagation();
+
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (audioEnabled) {
+      video.muted = true;
+      video.defaultMuted = true;
+      video.volume = 0;
+      setAudioEnabled(false);
+      return;
+    }
+
+    try {
+      // Le clic direct de l'utilisateur autorise le navigateur à activer le son.
+      video.muted = false;
+      video.defaultMuted = false;
+      video.volume = 1;
+
+      await video.play();
+      setAudioEnabled(true);
+    } catch (playError) {
+      video.muted = true;
+      video.defaultMuted = true;
+      video.volume = 0;
+      setAudioEnabled(false);
+
+      console.warn(
+        "Le navigateur n'a pas autorisé la lecture audio :",
+        playError
+      );
+    }
+  };
 
   if (!deviceId || !playerKey) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
         <div className="text-center">
           <div className="mb-4 text-2xl font-bold">Player SeetuAds</div>
-
-          <div className="text-lg text-red-400">
-            Paramètres manquants
-          </div>
-
+          <div className="text-lg text-red-400">Paramètres manquants</div>
           <div className="mt-4 text-sm text-gray-400">
             Ajoutez ?deviceId=VOTRE_ID&key=VOTRE_PLAYER_KEY
           </div>
@@ -1143,18 +1041,11 @@ export default function PlayerView() {
     );
   }
 
-  /**
-   * ============================================================
-   * LOADING
-   * ============================================================
-   */
-
   if (loading) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
         <div className="text-center">
           <div className="text-2xl">Chargement de SeetuAds...</div>
-
           <div className="mt-3 text-sm text-gray-500">
             Connexion au serveur Player
           </div>
@@ -1163,22 +1054,14 @@ export default function PlayerView() {
     );
   }
 
-  /**
-   * ============================================================
-   * PLAYLIST VIDE / ERREUR
-   * ============================================================
-   */
-
   if (error && items.length === 0) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
         <div className="text-center">
           <div className="mb-4 text-2xl">{error}</div>
-
           <div className="text-sm text-gray-500">
             Synchronisation automatique toutes les 5 secondes...
           </div>
-
           <div className="mt-6 text-xs text-gray-700">
             Device: {deviceId}
           </div>
@@ -1186,12 +1069,6 @@ export default function PlayerView() {
       </div>
     );
   }
-
-  /**
-   * ============================================================
-   * PLAYER
-   * ============================================================
-   */
 
   return (
     <div
@@ -1225,12 +1102,23 @@ export default function PlayerView() {
         </button>
       )}
 
+      {currentItem?.media.fileType === "video" && (
+        <button
+          type="button"
+          onClick={handleAudioToggle}
+          className="absolute left-4 top-4 z-50 rounded bg-black/70 px-4 py-2 text-sm font-semibold text-white"
+          aria-label={audioEnabled ? "Désactiver le son" : "Activer le son"}
+        >
+          {audioEnabled ? "Son activé" : "Activer le son"}
+        </button>
+      )}
+
       {currentItem?.media.fileType === "video" ? (
         <video
           ref={videoRef}
           key={currentItem.id}
           src={currentItem.media.fileUrl}
-          muted
+          muted={!audioEnabled}
           playsInline
           loop={items.length === 1}
           preload="auto"
@@ -1243,8 +1131,7 @@ export default function PlayerView() {
                 ? video.duration
                 : 0;
 
-            const configuredDuration =
-              getDurationSeconds(currentItem);
+            const configuredDuration = getDurationSeconds(currentItem);
 
             console.log("Métadonnées vidéo :", {
               media: currentItem.media.name,
@@ -1257,17 +1144,15 @@ export default function PlayerView() {
               devicePixelRatio: window.devicePixelRatio,
             });
 
-            video.muted = true;
-            video.defaultMuted = true;
-            video.volume = 0;
+            video.muted = !audioEnabled;
+            video.defaultMuted = !audioEnabled;
+            video.volume = audioEnabled ? 1 : 0;
           }}
           onPlay={(event) => {
             const item = currentItem;
             const sessionId = playbackSessionRef.current;
 
             if (!item || item.media.fileType !== "video") return;
-
-            // Le démarrage d'une session ne doit avoir lieu qu'une fois.
             if (startTimeRef.current) return;
 
             const startedAt = new Date();
@@ -1288,25 +1173,12 @@ export default function PlayerView() {
               ) + VIDEO_WATCHDOG_EXTRA_SECONDS
             );
 
-            console.log(
-              "Vidéo démarrée :",
-              item.media.name,
-              "watchdog :",
-              watchdogSeconds,
-              "secondes"
-            );
-
             if (watchdogTimerRef.current) {
               clearTimeout(watchdogTimerRef.current);
             }
 
             watchdogTimerRef.current = setTimeout(() => {
               if (sessionId !== playbackSessionRef.current) return;
-
-              console.warn(
-                "Watchdog vidéo déclenché :",
-                item.media.name
-              );
 
               void finishCurrentItem(
                 item,
@@ -1316,24 +1188,12 @@ export default function PlayerView() {
               );
             }, watchdogSeconds * 1000);
 
-            console.log(
-              "Durée de diffusion vidéo configurée :",
-              item.media.name,
-              configuredDuration,
-              "secondes"
-            );
-
             if (configuredDurationTimerRef.current) {
               clearTimeout(configuredDurationTimerRef.current);
             }
 
             configuredDurationTimerRef.current = setTimeout(() => {
               if (sessionId !== playbackSessionRef.current) return;
-
-              console.log(
-                "Durée configurée atteinte :",
-                item.media.name
-              );
 
               void finishCurrentItem(
                 item,
@@ -1360,33 +1220,10 @@ export default function PlayerView() {
                 : DEFAULT_DURATION_SECONDS;
 
             const targetDuration = getDurationSeconds(item);
-
             const elapsedSeconds =
               (Date.now() - startedAt.getTime()) / 1000;
 
-            console.log("Vidéo terminée physiquement :", {
-              media: item.media.name,
-              elapsedSeconds,
-              physicalDuration,
-              targetDuration,
-              sessionId,
-            });
-
-            // Si la vidéo est plus courte que la durée configurée,
-            // la reboucler jusqu'à atteindre cette durée.
             if (elapsedSeconds + 0.25 < targetDuration) {
-              console.log(
-                "Vidéo plus courte que la durée configurée : boucle",
-                item.media.name
-              );
-
-              if (
-                sessionId !== playbackSessionRef.current ||
-                transitionLockRef.current
-              ) {
-                return;
-              }
-
               video.currentTime = 0;
 
               video.play().catch((playError) => {
@@ -1410,14 +1247,12 @@ export default function PlayerView() {
             const item = currentItem;
             const sessionId = playbackSessionRef.current;
 
-            if (!item) return;
+            if (!item || transitionLockRef.current) return;
 
             console.error(
               "Erreur lecture vidéo :",
               event.currentTarget.error
             );
-
-            if (transitionLockRef.current) return;
 
             if (errorDelayTimerRef.current) {
               clearTimeout(errorDelayTimerRef.current);
@@ -1457,12 +1292,9 @@ export default function PlayerView() {
             const item = currentItem;
             const sessionId = playbackSessionRef.current;
 
-            console.error(
-              "Erreur chargement image :",
-              event.currentTarget
-            );
-
             if (transitionLockRef.current) return;
+
+            console.error("Erreur chargement image :", event.currentTarget);
 
             if (imageTimerRef.current) {
               clearTimeout(imageTimerRef.current);
