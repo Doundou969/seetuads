@@ -1232,6 +1232,7 @@ export default function PlayerView() {
           src={currentItem.media.fileUrl}
           muted
           playsInline
+          loop={items.length === 1}
           preload="auto"
           className="relative z-10 h-full w-full object-contain"
           onLoadedMetadata={(event) => {
