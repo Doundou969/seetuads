@@ -9,18 +9,50 @@ const ALLOWED_TYPES = [
   "image/jpeg",
   "image/png",
   "image/webp",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/wav",
+  "audio/ogg",
+  "audio/aac",
 ] as const;
+
+type AllowedMimeType = (typeof ALLOWED_TYPES)[number];
 
 const MAX_SIZE = 50 * 1024 * 1024;
 
-const MIME_EXTENSIONS: Record<string, string> = {
+const MIME_EXTENSIONS: Record<AllowedMimeType, string> = {
   "video/mp4": "mp4",
   "video/webm": "webm",
   "video/quicktime": "mov",
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/aac": "aac",
 };
+
+function normalizeMimeType(mimeType: string): string {
+  const normalized = mimeType.toLowerCase().split(";")[0].trim();
+
+  const aliases: Record<string, string> = {
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mp3": "audio/mpeg",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/x-m4a": "audio/mp4",
+  };
+
+  return aliases[normalized] || normalized;
+}
+
+function getExtension(filename: string): string {
+  const cleanName = filename.split("?")[0].split("#")[0];
+  const parts = cleanName.toLowerCase().split(".");
+  return parts.length > 1 ? parts.pop() || "" : "";
+}
 
 function getMimeTypeFromFilename(filename: string): string {
   const extension = getExtension(filename);
@@ -30,48 +62,55 @@ function getMimeTypeFromFilename(filename: string): string {
     m4v: "video/mp4",
     webm: "video/webm",
     mov: "video/quicktime",
+
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     png: "image/png",
     webp: "image/webp",
+
+    mp3: "audio/mpeg",
+    m4a: "audio/mp4",
+    wav: "audio/wav",
+    wave: "audio/wav",
+    ogg: "audio/ogg",
+    oga: "audio/ogg",
+    aac: "audio/aac",
   };
 
-  return extension && mimeByExtension[extension]
-    ? mimeByExtension[extension]
-    : "";
-}
-function getExtension(filename: string): string {
-  const cleanName = filename.split("?")[0].split("#")[0];
-  const parts = cleanName.toLowerCase().split(".");
-  return parts.length > 1 ? parts.pop() || "" : "";
+  return mimeByExtension[extension] || "";
 }
 
 function getSafeExtension(
-  mimeType: string,
+  mimeType: AllowedMimeType,
   filename: string
-): string | null {
-  const fallbackExtension = MIME_EXTENSIONS[mimeType];
-
-  if (!fallbackExtension) {
-    return null;
-  }
-
+): string {
   const uploadedExtension = getExtension(filename);
 
-  const compatibleExtensions: Record<string, string[]> = {
+  const compatibleExtensions: Record<AllowedMimeType, string[]> = {
     "video/mp4": ["mp4", "m4v"],
     "video/webm": ["webm"],
     "video/quicktime": ["mov"],
     "image/jpeg": ["jpg", "jpeg"],
     "image/png": ["png"],
     "image/webp": ["webp"],
+    "audio/mpeg": ["mp3"],
+    "audio/mp4": ["m4a"],
+    "audio/wav": ["wav", "wave"],
+    "audio/ogg": ["ogg", "oga"],
+    "audio/aac": ["aac"],
   };
 
-  if (compatibleExtensions[mimeType]?.includes(uploadedExtension)) {
+  if (compatibleExtensions[mimeType].includes(uploadedExtension)) {
     return uploadedExtension;
   }
 
-  return fallbackExtension;
+  return MIME_EXTENSIONS[mimeType];
+}
+
+function getFileType(mimeType: AllowedMimeType): "audio" | "video" | "image" {
+  if (mimeType.startsWith("audio/")) return "audio";
+  if (mimeType.startsWith("video/")) return "video";
+  return "image";
 }
 
 export async function POST(req: Request) {
@@ -104,34 +143,24 @@ export async function POST(req: Request) {
     }
 
     const file = uploaded;
+    const normalizedMimeType = normalizeMimeType(file.type);
+    const extensionMimeType = getMimeTypeFromFilename(file.name);
 
-    const normalizedMimeType = file.type
-      .toLowerCase()
-      .split(";")[0]
-      .trim();
-
-    const extensionMimeType =
-      getMimeTypeFromFilename(file.name);
-
-    const resolvedMimeType = ALLOWED_TYPES.includes(
-      normalizedMimeType as (typeof ALLOWED_TYPES)[number]
-    )
+    const resolvedMimeType = (
+      ALLOWED_TYPES as readonly string[]
+    ).includes(normalizedMimeType)
       ? normalizedMimeType
       : extensionMimeType;
 
     if (
-      !ALLOWED_TYPES.includes(
-        resolvedMimeType as (typeof ALLOWED_TYPES)[number]
-      )
+      !(ALLOWED_TYPES as readonly string[]).includes(resolvedMimeType)
     ) {
       return NextResponse.json(
         {
           success: false,
           error:
-            `Type non supporté : ${
-              file.type || "inconnu"
-            }. ` +
-            "Utilisez MP4, WebM, MOV, JPG, PNG ou WebP.",
+            `Type non supporté : ${file.type || "inconnu"}. ` +
+            "Formats autorisés : MP4, WebM, MOV, JPG, PNG, WebP, MP3, M4A, WAV, OGG et AAC.",
         },
         { status: 400 }
       );
@@ -157,23 +186,15 @@ export async function POST(req: Request) {
       );
     }
 
-    const extension = getSafeExtension(resolvedMimeType, file.name);
-
-    if (!extension) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Impossible de déterminer une extension valide.",
-        },
-        { status: 400 }
-      );
-    }
-
+    const mimeType = resolvedMimeType as AllowedMimeType;
+    const extension = getSafeExtension(mimeType, file.name);
     const safeFilename = `${crypto.randomUUID()}.${extension}`;
+    const fileType = getFileType(mimeType);
 
     console.log("Vercel Blob upload via connected OIDC store:", {
       filename: safeFilename,
-      mimeType: resolvedMimeType,
+      mimeType,
+      fileType,
       size: file.size,
       hasStoreId: Boolean(process.env.BLOB_STORE_ID),
     });
@@ -181,7 +202,7 @@ export async function POST(req: Request) {
     const blob = await put(safeFilename, file, {
       access: "public",
       addRandomSuffix: true,
-      contentType: resolvedMimeType,
+      contentType: mimeType,
       token: process.env.BLOB_READ_WRITE_TOKEN,
     });
 
@@ -196,7 +217,9 @@ export async function POST(req: Request) {
       name: blob.pathname,
       originalName: file.name,
       size: file.size,
-      type: resolvedMimeType,
+      type: mimeType,
+      mimeType,
+      fileType,
     });
   } catch (error: unknown) {
     console.error("Upload error:", error);
@@ -213,4 +236,3 @@ export async function POST(req: Request) {
     );
   }
 }
-
