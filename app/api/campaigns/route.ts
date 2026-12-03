@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requireAdvertiser } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { calculateScreenCampaignPrice } from "@/lib/campaign-pricing";
 import {
   assertCampaignCapacity,
   CapacityError,
@@ -137,9 +138,18 @@ export async function POST(req: Request) {
         ? body.objective.trim()
         : null;
 
-    const startDate = parseDateOnly(body.startDate, "La date de début");
-    const endDate = parseDateOnly(body.endDate, "La date de fin");
+    const startDate = parseDateOnly(
+      body.startDate,
+      "La date de début",
+    );
 
+    const endDate = parseDateOnly(
+      body.endDate,
+      "La date de fin",
+    );
+
+    // La date de fin reste exclusive, comme dans le formulaire
+    // et le calcul de capacité existants.
     if (endDate <= startDate) {
       throw new CampaignValidationError(
         "La date de fin doit être postérieure à la date de début.",
@@ -148,6 +158,7 @@ export async function POST(req: Request) {
 
     const spotDuration =
       body.spotDuration === undefined ? 15 : body.spotDuration;
+
     const frequencyPerLoop =
       body.frequencyPerLoop === undefined
         ? 1
@@ -199,18 +210,20 @@ export async function POST(req: Request) {
       );
     }
 
-    const requestedSeconds = spotDuration * frequencyPerLoop;
+    const requestedSeconds =
+      spotDuration * frequencyPerLoop;
 
     const createdCampaign = await prisma.$transaction(
       async (tx) => {
         if (intent === "SUBMIT") {
-          const activeAdvertiser = await tx.advertiser.findFirst({
-            where: {
-              id: advertiser.id,
-              status: "ACTIVE",
-            },
-            select: { id: true },
-          });
+          const activeAdvertiser =
+            await tx.advertiser.findFirst({
+              where: {
+                id: advertiser.id,
+                status: "ACTIVE",
+              },
+              select: { id: true },
+            });
 
           if (!activeAdvertiser) {
             throw new CampaignValidationError(
@@ -266,8 +279,8 @@ export async function POST(req: Request) {
           ...new Set(
             screens
               .map((screen) => screen.zoneId)
-              .filter((zoneId): zoneId is string =>
-                Boolean(zoneId),
+              .filter(
+                (zoneId): zoneId is string => Boolean(zoneId),
               ),
           ),
         ];
@@ -299,6 +312,12 @@ export async function POST(req: Request) {
             (24 * 60 * 60 * 1000),
         );
 
+        if (numberOfDays <= 0) {
+          throw new CampaignValidationError(
+            "La période de campagne doit durer au moins un jour.",
+          );
+        }
+
         let totalPrice = 0;
 
         for (const screen of screens) {
@@ -320,16 +339,24 @@ export async function POST(req: Request) {
             );
           }
 
-          totalPrice +=
-            Number(rule.basePrice) *
-            Number(rule.durationMultiplier) *
-            Number(rule.frequencyMultiplier) *
-            Number(rule.zoneMultiplier) *
-            numberOfDays;
+          totalPrice += calculateScreenCampaignPrice(
+            rule,
+            numberOfDays,
+            spotDuration,
+            frequencyPerLoop,
+          );
         }
 
-        const estimatedPrice =
-          Math.round(totalPrice * 100) / 100;
+        const estimatedPrice = Math.round(totalPrice);
+
+        if (
+          !Number.isFinite(estimatedPrice) ||
+          estimatedPrice <= 0
+        ) {
+          throw new CampaignValidationError(
+            "Le prix de la campagne n’a pas pu être calculé. Vérifiez les règles de tarification.",
+          );
+        }
 
         return tx.campaign.create({
           data: {
@@ -340,12 +367,14 @@ export async function POST(req: Request) {
             endDate,
             spotDuration,
             frequencyPerLoop,
-            status: intent === "DRAFT" ? "DRAFT" : "PENDING_REVIEW",
+            status:
+              intent === "DRAFT" ? "DRAFT" : "PENDING_REVIEW",
             estimatedPrice,
             campaignScreens: {
               create: screens.map((screen) => ({
                 screenId: screen.id,
-                status: intent === "DRAFT" ? "INACTIVE" : "ACTIVE",
+                status:
+                  intent === "DRAFT" ? "INACTIVE" : "ACTIVE",
                 reservedSeconds: requestedSeconds,
               })),
             },
@@ -360,7 +389,8 @@ export async function POST(req: Request) {
         });
       },
       {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.Serializable,
       },
     );
 
