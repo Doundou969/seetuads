@@ -45,6 +45,124 @@ interface Advertiser {
   companyName: string;
 }
 
+const STANDARD_SPOT_SECONDS = 10;
+const SHORT_CAMPAIGN_MAX_DAYS = 7;
+const MINIMUM_CAMPAIGN_PRICE = 15_000;
+
+function getNextDate(dateValue: string) {
+  if (!dateValue) return "";
+
+  const date = new Date(`${dateValue}T00:00:00.000Z`);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function getNumberOfDays(startDate: string, endDate: string) {
+  if (!startDate || !endDate) return 0;
+
+  const start = new Date(`${startDate}T00:00:00.000Z`);
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+
+  if (
+    Number.isNaN(start.getTime()) ||
+    Number.isNaN(end.getTime()) ||
+    end <= start
+  ) {
+    return 0;
+  }
+
+  // La date de fin est exclusive :
+  // du 19/08 au 31/08 correspond à 12 jours.
+  return Math.floor(
+    (end.getTime() - start.getTime()) / 86_400_000,
+  );
+}
+
+function getPricingRuleForScreen(
+  screen: Screen,
+  pricingRules: PricingRule[],
+) {
+  return (
+    pricingRules.find((rule) => rule.screenId === screen.id) ??
+    pricingRules.find(
+      (rule) =>
+        screen.zone !== null &&
+        rule.zoneId === screen.zone.id,
+    )
+  );
+}
+
+function getCommitmentDiscount(numberOfDays: number) {
+  if (numberOfDays >= 365) return 0.6;
+  if (numberOfDays >= 180) return 0.8;
+  if (numberOfDays >= 90) return 0.9;
+
+  return 1;
+}
+
+function calculateScreenPrice(
+  rule: PricingRule,
+  numberOfDays: number,
+  spotDuration: number,
+  frequency: number,
+) {
+  if (
+    numberOfDays <= 0 ||
+    spotDuration <= 0 ||
+    frequency <= 0
+  ) {
+    return 0;
+  }
+
+  const basePrice = Number(rule.basePrice);
+  const durationMultiplier =
+    Number(rule.durationMultiplier) || 1;
+  const frequencyMultiplier =
+    Number(rule.frequencyMultiplier) || 1;
+  const zoneMultiplier = Number(rule.zoneMultiplier) || 1;
+
+  const values = [
+    basePrice,
+    durationMultiplier,
+    frequencyMultiplier,
+    zoneMultiplier,
+  ];
+
+  if (
+    values.some(
+      (value) => !Number.isFinite(value) || value < 0,
+    )
+  ) {
+    return 0;
+  }
+
+  const price =
+    basePrice *
+    numberOfDays *
+    (spotDuration / STANDARD_SPOT_SECONDS) *
+    frequency *
+    durationMultiplier *
+    frequencyMultiplier *
+    zoneMultiplier *
+    getCommitmentDiscount(numberOfDays);
+
+  const minimumPrice =
+    numberOfDays <= SHORT_CAMPAIGN_MAX_DAYS
+      ? MINIMUM_CAMPAIGN_PRICE
+      : 0;
+
+  return Math.round(Math.max(price, minimumPrice));
+}
+
+function formatPrice(value: number) {
+  return `${new Intl.NumberFormat("fr-FR", {
+    maximumFractionDigits: 0,
+  }).format(value)} FCFA`;
+}
+
 export function CampaignForm({
   screens,
   pricingRules,
@@ -59,111 +177,75 @@ export function CampaignForm({
   const [selectedScreens, setSelectedScreens] = useState<string[]>([]);
   const [selectedMedia, setSelectedMedia] = useState<string[]>([]);
   const [selectedAdvertiser, setSelectedAdvertiser] = useState("");
-  const [spotDuration, setSpotDuration] = useState(15);
+  const [spotDuration, setSpotDuration] = useState(10);
   const [frequency, setFrequency] = useState(1);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const numberOfDays = useMemo(
+    () => getNumberOfDays(startDate, endDate),
+    [startDate, endDate],
+  );
+
+  const minimumEndDate = useMemo(
+    () => getNextDate(startDate),
+    [startDate],
+  );
+
+  const invalidDates =
+    Boolean(startDate) &&
+    Boolean(endDate) &&
+    numberOfDays <= 0;
+
   const toggleScreen = (id: string) => {
     if (isSubmitting) return;
 
-    setSelectedScreens((prev) =>
-      prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : [...prev, id]
+    setSelectedScreens((previous) =>
+      previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id],
     );
   };
 
   const toggleMedia = (id: string) => {
     if (isSubmitting) return;
 
-    setSelectedMedia((prev) =>
-      prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : [...prev, id]
+    setSelectedMedia((previous) =>
+      previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id],
     );
   };
 
-  /*
-   * Les médias sont filtrés par annonceur.
-   *
-   * Exemple actuel de la base :
-   *
-   * Test SeetuAds
-   *   -> aucun média
-   *
-   * Annonceur Temporaire
-   *   -> plusieurs médias APPROVED
-   */
   const availableMedia = useMemo(() => {
-    if (!selectedAdvertiser) {
-      return [];
-    }
+    if (!selectedAdvertiser) return [];
 
     return media.filter(
-      (item) => item.advertiserId === selectedAdvertiser
+      (item) => item.advertiserId === selectedAdvertiser,
     );
   }, [media, selectedAdvertiser]);
 
-  const handleAdvertiserChange = (
-    advertiserId: string
-  ) => {
+  const handleAdvertiserChange = (advertiserId: string) => {
     if (isSubmitting) return;
 
     setSelectedAdvertiser(advertiserId);
-
-    /*
-     * Très important :
-     * lorsqu'on change d'annonceur, les médias précédemment
-     * sélectionnés ne sont plus valides.
-     */
     setSelectedMedia([]);
   };
-
-  const numberOfDays = useMemo(() => {
-    if (!startDate || !endDate) {
-      return 0;
-    }
-
-    const start = new Date(`${startDate}T00:00:00`);
-    const end = new Date(`${endDate}T00:00:00`);
-
-    if (
-      Number.isNaN(start.getTime()) ||
-      Number.isNaN(end.getTime()) ||
-      end <= start
-    ) {
-      return 0;
-    }
-
-    /*
-     * Le dernier jour n'est pas compté comme une journée
-     * supplémentaire.
-     *
-     * 19/08 -> 31/08 = 12 jours
-     */
-    return Math.floor(
-      (end.getTime() - start.getTime()) /
-        (1000 * 60 * 60 * 24)
-    );
-  }, [startDate, endDate]);
 
   const hasPricingError = useMemo(() => {
     return selectedScreens.some((screenId) => {
       const screen = screens.find((item) => item.id === screenId);
+
       if (!screen) return true;
 
-      return !(
-        pricingRules.some((item) => item.screenId === screenId) ||
-        pricingRules.some((item) => item.zoneId === screen.zone?.id)
-      );
+      return !getPricingRuleForScreen(screen, pricingRules);
     });
   }, [selectedScreens, screens, pricingRules]);
 
   const estimatedPrice = useMemo(() => {
     if (
-      numberOfDays === 0 ||
+      numberOfDays <= 0 ||
       selectedScreens.length === 0
     ) {
       return 0;
@@ -173,45 +255,24 @@ export function CampaignForm({
 
     for (const screenId of selectedScreens) {
       const screen = screens.find(
-        (item) => item.id === screenId
+        (item) => item.id === screenId,
       );
 
-      if (!screen) {
-        continue;
-      }
+      if (!screen) continue;
 
-      const rule =
-        pricingRules.find(
-          (item) => item.screenId === screenId
-        ) ||
-        pricingRules.find(
-          (item) => item.zoneId === screen.zone?.id
-        );
+      const rule = getPricingRuleForScreen(
+        screen,
+        pricingRules,
+      );
 
-      if (!rule) {
-        continue;
-      }
+      if (!rule) continue;
 
-      const durationMultiplier =
-        Number(rule.durationMultiplier) || 1;
-
-      const frequencyMultiplier =
-        Number(rule.frequencyMultiplier) || 1;
-
-      const zoneMultiplier =
-        Number(rule.zoneMultiplier) || 1;
-
-      const basePrice =
-        Number(rule.basePrice) || 0;
-
-      // PRIX = tarif écran/jour × durée × fréquence × zone × jours
-      const screenPrice =
-        basePrice *
-        durationMultiplier *
-        frequencyMultiplier *
-        zoneMultiplier;
-
-      total += screenPrice * numberOfDays;
+      total += calculateScreenPrice(
+        rule,
+        numberOfDays,
+        spotDuration,
+        frequency,
+      );
     }
 
     return Math.round(total);
@@ -220,20 +281,10 @@ export function CampaignForm({
     selectedScreens,
     screens,
     pricingRules,
+    spotDuration,
+    frequency,
   ]);
 
-  const invalidDates =
-    Boolean(startDate) &&
-    Boolean(endDate) &&
-    new Date(`${endDate}T00:00:00`) <=
-      new Date(`${startDate}T00:00:00`);
-
-  /*
-   * Vérification côté client avant d'appeler l'action serveur.
-   *
-   * Cela évite notamment l'erreur :
-   * "Un ou plusieurs médias sélectionnés..."
-   */
   const canSubmit =
     !isSubmitting &&
     Boolean(selectedAdvertiser) &&
@@ -245,213 +296,149 @@ export function CampaignForm({
     !hasPricingError;
 
   const handleSubmit = async (formData: FormData) => {
-    if (isSubmitting) {
-      return;
-    }
+    if (isSubmitting) return;
 
-    /*
-     * Protection supplémentaire contre une soumission
-     * invalide ou un double clic.
-     */
     if (!selectedAdvertiser) {
       window.alert("Veuillez sélectionner un annonceur.");
       return;
     }
 
     if (selectedScreens.length === 0) {
-      window.alert(
-        "Veuillez sélectionner au moins un écran."
-      );
+      window.alert("Veuillez sélectionner au moins un écran.");
       return;
     }
 
     if (availableMedia.length === 0) {
       window.alert(
-        "Cet annonceur ne possède aucun média approuvé. " +
-          "Veuillez choisir un annonceur disposant d'un média approuvé."
+        "Cet annonceur ne possède aucun média approuvé. Veuillez choisir un annonceur disposant d'un média approuvé.",
       );
       return;
     }
 
     if (selectedMedia.length === 0) {
-      window.alert(
-        "Veuillez sélectionner au moins un média."
-      );
+      window.alert("Veuillez sélectionner au moins un média.");
       return;
     }
 
     if (!startDate || !endDate) {
       window.alert(
-        "Veuillez renseigner les dates de début et de fin."
+        "Veuillez renseigner les dates de début et de fin.",
       );
       return;
     }
 
     if (invalidDates) {
       window.alert(
-        "La date de fin doit être strictement postérieure à la date de début."
+        "La date de fin doit être postérieure à la date de début.",
       );
       return;
     }
 
-    /*
-     * Vérification finale :
-     * tous les médias sélectionnés doivent appartenir
-     * à l'annonceur choisi.
-     */
     const selectedMediaBelongsToAdvertiser =
       selectedMedia.every((mediaId) =>
-        availableMedia.some(
-          (item) => item.id === mediaId
-        )
+        availableMedia.some((item) => item.id === mediaId),
       );
 
     if (!selectedMediaBelongsToAdvertiser) {
       window.alert(
-        "Un ou plusieurs médias ne correspondent pas à l'annonceur sélectionné."
+        "Un ou plusieurs médias ne correspondent pas à l'annonceur sélectionné.",
       );
       return;
     }
 
-    /*
-     * Chaque écran sélectionné doit avoir une règle tarifaire.
-     */
-    const screensWithoutPricing = selectedScreens.filter((screenId) => {
-      const screen = screens.find((item) => item.id === screenId);
-      if (!screen) return true;
-
-      return !(
-        pricingRules.some((item) => item.screenId === screenId) ||
-        pricingRules.some((item) => item.zoneId === screen.zone?.id)
-      );
-    });
-
-    if (screensWithoutPricing.length > 0) {
+    if (hasPricingError) {
       window.alert(
-        "Un ou plusieurs écrans sélectionnés n'ont pas de tarif configuré. Veuillez contacter l'administrateur avant de créer cette campagne."
+        "Un ou plusieurs écrans sélectionnés n'ont pas de tarif configuré.",
       );
       return;
     }
 
-    /*
-     * Empêche immédiatement les doubles clics.
-     */
+    if (estimatedPrice <= 0) {
+      window.alert(
+        "Impossible de calculer le prix de la campagne.",
+      );
+      return;
+    }
+
     setIsSubmitting(true);
 
-    formData.set(
-      "advertiserId",
-      selectedAdvertiser
-    );
-
-    formData.set(
-      "screenIds",
-      JSON.stringify(selectedScreens)
-    );
-
-    formData.set(
-      "mediaIds",
-      JSON.stringify(selectedMedia)
-    );
-
-    formData.set(
-      "estimatedPrice",
-      estimatedPrice.toString()
-    );
-
-    formData.set(
-      "spotDuration",
-      spotDuration.toString()
-    );
-
-    formData.set(
-      "frequencyPerLoop",
-      frequency.toString()
-    );
+    formData.set("advertiserId", selectedAdvertiser);
+    formData.set("screenIds", JSON.stringify(selectedScreens));
+    formData.set("mediaIds", JSON.stringify(selectedMedia));
+    formData.set("estimatedPrice", estimatedPrice.toString());
+    formData.set("spotDuration", spotDuration.toString());
+    formData.set("frequencyPerLoop", frequency.toString());
 
     try {
       await createCampaign(formData);
     } catch (error) {
-      /*
-       * Si l'action serveur retourne une erreur,
-       * on autorise une nouvelle tentative.
-       */
       setIsSubmitting(false);
 
       console.error(
         "Erreur lors de la création de la campagne :",
-        error
+        error,
       );
 
       window.alert(
         error instanceof Error
           ? error.message
-          : "Impossible de créer la campagne."
+          : "Impossible de créer la campagne.",
       );
     }
   };
 
   return (
-    <form
-      action={handleSubmit}
-      className="space-y-8 max-w-4xl"
-    >
-      {/* INFORMATIONS GÉNÉRALES */}
-      <div className="bg-white p-6 rounded-xl border space-y-4">
-        <h2 className="text-lg font-semibold flex items-center gap-2">
-          <Calendar className="w-5 h-5 text-primary-600" />
+    <form action={handleSubmit} className="max-w-4xl space-y-8">
+      <section className="space-y-4 rounded-xl border bg-white p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <Calendar className="h-5 w-5 text-primary-600" />
           Informations générales
         </h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* NOM */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label
               htmlFor="name"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Nom de la campagne
             </label>
-
             <input
               id="name"
               name="name"
               required
               disabled={isSubmitting}
               placeholder="Campagne Été 2026"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
             />
           </div>
 
-          {/* OBJECTIF */}
           <div>
             <label
               htmlFor="objective"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Objectif
             </label>
-
             <input
               id="objective"
               name="objective"
               disabled={isSubmitting}
               placeholder="Notoriété, ventes..."
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
             />
           </div>
 
-          {/* ANNONCEUR */}
           <div className="md:col-span-2">
             <label
               htmlFor="advertiserId"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Annonceur
             </label>
 
             <div className="relative">
-              <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-
+              <Building2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <select
                 id="advertiserId"
                 name="advertiserId"
@@ -459,23 +446,16 @@ export function CampaignForm({
                 disabled={isSubmitting}
                 value={selectedAdvertiser}
                 onChange={(event) =>
-                  handleAdvertiserChange(
-                    event.target.value
-                  )
+                  handleAdvertiserChange(event.target.value)
                 }
-                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-10 pr-3 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
               >
-                <option value="">
-                  Sélectionner un annonceur
-                </option>
-
+                <option value="">Sélectionner un annonceur</option>
                 {advertisers.map((advertiser) => {
-                  const advertiserMediaCount =
-                    media.filter(
-                      (item) =>
-                        item.advertiserId ===
-                        advertiser.id
-                    ).length;
+                  const advertiserMediaCount = media.filter(
+                    (item) =>
+                      item.advertiserId === advertiser.id,
+                  ).length;
 
                   return (
                     <option
@@ -495,9 +475,8 @@ export function CampaignForm({
             {selectedAdvertiser &&
               availableMedia.length === 0 && (
                 <p className="mt-2 text-sm text-red-600">
-                  Cet annonceur ne possède aucun média
-                  approuvé. Sélectionnez un autre annonceur
-                  ou ajoutez/approuvez d'abord un média.
+                  Cet annonceur ne possède aucun média approuvé.
+                  Ajoute et approuve d’abord un média.
                 </p>
               )}
 
@@ -508,15 +487,13 @@ export function CampaignForm({
             )}
           </div>
 
-          {/* DATE DEBUT */}
           <div>
             <label
               htmlFor="startDate"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Date de début
             </label>
-
             <input
               id="startDate"
               name="startDate"
@@ -524,63 +501,67 @@ export function CampaignForm({
               required
               disabled={isSubmitting}
               value={startDate}
-              onChange={(event) =>
-                setStartDate(event.target.value)
-              }
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+              onChange={(event) => {
+                const nextStartDate = event.target.value;
+                setStartDate(nextStartDate);
+
+                if (endDate && endDate <= nextStartDate) {
+                  setEndDate("");
+                }
+              }}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
             />
           </div>
 
-          {/* DATE FIN */}
           <div>
             <label
               htmlFor="endDate"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Date de fin
             </label>
-
             <input
               id="endDate"
               name="endDate"
               type="date"
               required
               disabled={isSubmitting}
-              min={startDate || undefined}
+              min={minimumEndDate || undefined}
               value={endDate}
-              onChange={(event) =>
-                setEndDate(event.target.value)
-              }
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+              onChange={(event) => setEndDate(event.target.value)}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
             />
-
+            <p className="mt-1 text-xs text-gray-500">
+              La date de fin n’est pas incluse dans le calcul de la durée.
+            </p>
             {invalidDates && (
-              <p className="mt-2 text-sm text-red-600">
-                La date de fin doit être postérieure ou
-                égale à la date de début.
+              <p className="mt-1 text-sm text-red-600">
+                La date de fin doit être postérieure à la date de début.
               </p>
             )}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* CONFIGURATION DU SPOT */}
-      <div className="bg-white p-6 rounded-xl border space-y-4">
-        <h2 className="text-lg font-semibold flex items-center gap-2">
-          <Clock className="w-5 h-5 text-primary-600" />
+      <section className="space-y-4 rounded-xl border bg-white p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <Clock className="h-5 w-5 text-primary-600" />
           Configuration du spot
         </h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* DUREE */}
+        <p className="text-sm text-gray-600">
+          Le tarif standard est basé sur un spot de 10 secondes diffusé
+          une fois par boucle.
+        </p>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label
               htmlFor="spotDuration"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Durée du spot (secondes)
             </label>
-
             <input
               id="spotDuration"
               name="spotDuration"
@@ -594,26 +575,21 @@ export function CampaignForm({
                 setSpotDuration(
                   Math.max(
                     5,
-                    Math.min(
-                      60,
-                      Number(event.target.value) || 5
-                    )
-                  )
+                    Math.min(60, Number(event.target.value) || 5),
+                  ),
                 )
               }
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
             />
           </div>
 
-          {/* FREQUENCE */}
           <div>
             <label
               htmlFor="frequencyPerLoop"
-              className="block text-sm font-medium text-gray-700 mb-1"
+              className="mb-1 block text-sm font-medium text-gray-700"
             >
               Fréquence par boucle
             </label>
-
             <input
               id="frequencyPerLoop"
               name="frequencyPerLoop"
@@ -627,191 +603,136 @@ export function CampaignForm({
                 setFrequency(
                   Math.max(
                     1,
-                    Math.min(
-                      10,
-                      Number(event.target.value) || 1
-                    )
-                  )
+                    Math.min(10, Number(event.target.value) || 1),
+                  ),
                 )
               }
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
             />
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* MEDIAS */}
-      <div className="bg-white p-6 rounded-xl border space-y-4">
-        <h2 className="text-lg font-semibold flex items-center gap-2">
-          <Film className="w-5 h-5 text-primary-600" />
-
-          Sélection des médias (
-          {selectedMedia.length} sélectionné
+      <section className="space-y-4 rounded-xl border bg-white p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <Film className="h-5 w-5 text-primary-600" />
+          Sélection des médias ({selectedMedia.length} sélectionné
           {selectedMedia.length > 1 ? "s" : ""})
         </h2>
 
         {!selectedAdvertiser ? (
-          <div className="p-4 rounded-lg bg-blue-50 border border-blue-200 text-sm text-blue-800">
-            Sélectionnez d'abord un annonceur pour
-            afficher ses médias approuvés.
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
+            Sélectionne d'abord un annonceur pour afficher ses médias
+            approuvés.
           </div>
         ) : availableMedia.length === 0 ? (
-          <div className="p-4 rounded-lg bg-yellow-50 border border-yellow-200 text-sm text-yellow-800">
-            Aucun média approuvé n'est disponible pour
-            <strong className="mx-1">
-              {
-                advertisers.find(
-                  (item) =>
-                    item.id === selectedAdvertiser
-                )?.companyName
-              }
-            </strong>
-            .
-            <br />
-            Ajoutez et approuvez d'abord un média pour cet
-            annonceur.
+          <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800">
+            Aucun média approuvé n'est disponible pour cet annonceur.
+            Ajoute et approuve un média avant de créer la campagne.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {availableMedia.map((item) => (
               <label
                 key={item.id}
-                className={`flex items-center gap-3 p-4 rounded-lg border cursor-pointer transition ${
+                className={`flex cursor-pointer items-center gap-3 rounded-lg border p-4 transition ${
                   selectedMedia.includes(item.id)
                     ? "border-primary-500 bg-primary-50"
                     : "border-gray-200 hover:border-gray-300"
-                } ${
-                  isSubmitting
-                    ? "opacity-60 cursor-not-allowed"
-                    : ""
-                }`}
+                } ${isSubmitting ? "cursor-not-allowed opacity-60" : ""}`}
               >
                 <input
                   type="checkbox"
-                  checked={selectedMedia.includes(
-                    item.id
-                  )}
+                  checked={selectedMedia.includes(item.id)}
                   disabled={isSubmitting}
-                  onChange={() =>
-                    toggleMedia(item.id)
-                  }
-                  className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                  onChange={() => toggleMedia(item.id)}
+                  className="h-4 w-4 rounded text-primary-600 focus:ring-primary-500"
                 />
-
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-sm truncate">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
                     {item.name}
                   </p>
-
                   <p className="text-xs text-gray-500">
-                    {item.fileType} ·{" "}
-                    {item.durationSeconds}s
+                    {item.fileType} · {item.durationSeconds}s
                   </p>
                 </div>
               </label>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* ECRANS */}
-      <div className="bg-white p-6 rounded-xl border space-y-4">
-        <h2 className="text-lg font-semibold flex items-center gap-2">
-          <Monitor className="w-5 h-5 text-primary-600" />
-
-          Sélection des écrans (
-          {selectedScreens.length} sélectionné
+      <section className="space-y-4 rounded-xl border bg-white p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <Monitor className="h-5 w-5 text-primary-600" />
+          Sélection des écrans ({selectedScreens.length} sélectionné
           {selectedScreens.length > 1 ? "s" : ""})
         </h2>
 
         {screens.length === 0 ? (
-          <div className="p-4 rounded-lg bg-yellow-50 border border-yellow-200 text-sm text-yellow-800">
+          <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800">
             Aucun écran disponible.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {screens.map((screen) => (
               <label
                 key={screen.id}
-                className={`flex items-center gap-3 p-4 rounded-lg border cursor-pointer transition ${
+                className={`flex cursor-pointer items-center gap-3 rounded-lg border p-4 transition ${
                   selectedScreens.includes(screen.id)
                     ? "border-primary-500 bg-primary-50"
                     : "border-gray-200 hover:border-gray-300"
-                } ${
-                  isSubmitting
-                    ? "opacity-60 cursor-not-allowed"
-                    : ""
-                }`}
+                } ${isSubmitting ? "cursor-not-allowed opacity-60" : ""}`}
               >
                 <input
                   type="checkbox"
-                  checked={selectedScreens.includes(
-                    screen.id
-                  )}
+                  checked={selectedScreens.includes(screen.id)}
                   disabled={isSubmitting}
-                  onChange={() =>
-                    toggleScreen(screen.id)
-                  }
-                  className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                  onChange={() => toggleScreen(screen.id)}
+                  className="h-4 w-4 rounded text-primary-600 focus:ring-primary-500"
                 />
-
                 <div className="flex-1">
-                  <p className="font-medium text-sm">
-                    {screen.name ||
-                      screen.screenCode}
+                  <p className="text-sm font-medium">
+                    {screen.name || screen.screenCode}
                   </p>
-
                   <p className="text-xs text-gray-500">
-                    {screen.location?.name ||
-                      "Emplacement inconnu"}{" "}
-                    ·{" "}
-                    {screen.zone?.name ||
-                      "Sans zone"}
+                    {screen.location?.name || "Emplacement inconnu"} ·{" "}
+                    {screen.zone?.name || "Sans zone"}
                   </p>
                 </div>
               </label>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* PRIX */}
-      <div className="bg-primary-50 p-6 rounded-xl border border-primary-200">
-        <h2 className="text-lg font-semibold flex items-center gap-2 text-primary-800">
-          <Calculator className="w-5 h-5" />
+      <section className="rounded-xl border border-primary-200 bg-primary-50 p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-primary-800">
+          <Calculator className="h-5 w-5" />
           Prix estimé
         </h2>
 
-        <div className="mt-4 flex items-baseline gap-2">
-          <span className="text-4xl font-bold text-primary-700">
-            {hasPricingError ? "Tarif non configuré" : estimatedPrice.toLocaleString("fr-FR")}
-          </span>
-
-          {!hasPricingError && (
-            <span className="text-primary-600">
-              XOF
-            </span>
-          )}
+        <div className="mt-4 text-3xl font-bold text-primary-700">
+          {hasPricingError
+            ? "Tarif non configuré"
+            : formatPrice(estimatedPrice)}
         </div>
 
-        <p className="text-sm text-primary-600 mt-2">
+        <p className="mt-2 text-sm text-primary-600">
           {selectedScreens.length} écran
-          {selectedScreens.length > 1 ? "s" : ""} ·{" "}
-          {numberOfDays} jour
-          {numberOfDays > 1 ? "s" : ""}
+          {selectedScreens.length > 1 ? "s" : ""} · {numberOfDays} jour
+          {numberOfDays > 1 ? "s" : ""} · {spotDuration}s · fréquence{" "}
+          {frequency}
         </p>
-      </div>
 
-      {/* ACTIONS */}
+        <p className="mt-1 text-xs text-primary-600">
+          Le prix final doit être recalculé et validé côté serveur.
+        </p>
+      </section>
+
       <div className="flex gap-4">
-        <Button
-          type="submit"
-          size="lg"
-          disabled={!canSubmit}
-        >
-          {isSubmitting
-            ? "Création en cours..."
-            : "Créer la campagne"}
+        <Button type="submit" size="lg" disabled={!canSubmit}>
+          {isSubmitting ? "Création en cours..." : "Créer la campagne"}
         </Button>
 
         <Button
