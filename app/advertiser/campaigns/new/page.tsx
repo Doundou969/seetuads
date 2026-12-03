@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { calculateScreenCampaignPrice } from "@/lib/campaign-pricing";
 
 type Screen = {
   id: string;
@@ -19,10 +20,10 @@ type PricingRule = {
   id: string;
   zoneId: string | null;
   screenId: string | null;
-  basePrice: number;
-  durationMultiplier: number;
-  frequencyMultiplier: number;
-  zoneMultiplier: number;
+  basePrice: number | string;
+  durationMultiplier: number | string;
+  frequencyMultiplier: number | string;
+  zoneMultiplier: number | string;
 };
 
 type Media = {
@@ -90,6 +91,7 @@ const inputClass =
 
 function ScreenStatus({ status }: { status: string }) {
   const normalizedStatus = status.trim().toUpperCase();
+
   const config = SCREEN_STATUS_CONFIG[normalizedStatus] ?? {
     label: status.trim().replaceAll("_", " ") || "Statut inconnu",
     classes: "bg-slate-100 text-slate-700 ring-slate-600/10",
@@ -109,7 +111,7 @@ function ScreenStatus({ status }: { status: string }) {
 function formatPrice(value: number) {
   return `${new Intl.NumberFormat("fr-FR", {
     maximumFractionDigits: 0,
-  }).format(value)} XOF`;
+  }).format(value)} FCFA`;
 }
 
 export default function NewCampaignPage() {
@@ -125,6 +127,7 @@ export default function NewCampaignPage() {
     periodKey: string;
     byScreen: Record<string, ScreenAvailability>;
   } | null>(null);
+
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
 
@@ -133,7 +136,8 @@ export default function NewCampaignPage() {
     objective: "",
     startDate: "",
     endDate: "",
-    spotDuration: 15,
+    // Base tarifaire : spot de 10 secondes, une diffusion par boucle.
+    spotDuration: 10,
     frequencyPerLoop: 1,
   });
 
@@ -152,6 +156,7 @@ export default function NewCampaignPage() {
           "/api/advertiser/campaign-options",
           { cache: "no-store" },
         );
+
         const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
@@ -208,10 +213,12 @@ export default function NewCampaignPage() {
       return 0;
     }
 
+    // La date de fin reste exclusive, comme dans l’API actuelle.
     return Math.floor((end.getTime() - start.getTime()) / 86400000);
   }, [form.startDate, form.endDate]);
 
   const periodKey = `${form.startDate}/${form.endDate}`;
+
   const currentAvailability =
     availability?.periodKey === periodKey
       ? availability.byScreen
@@ -241,6 +248,7 @@ export default function NewCampaignPage() {
           `/api/advertiser/campaign-options?${query.toString()}`,
           { cache: "no-store" },
         );
+
         const data = (await response.json().catch(() => null)) as
           | AvailabilityResponse
           | { error?: string }
@@ -322,7 +330,10 @@ export default function NewCampaignPage() {
     let total = 0;
 
     for (const screenId of selectedScreens) {
-      const screen = options.screens.find((item) => item.id === screenId);
+      const screen = options.screens.find(
+        (item) => item.id === screenId,
+      );
+
       if (!screen) continue;
 
       const screenRule = options.pricingRules.find(
@@ -336,24 +347,34 @@ export default function NewCampaignPage() {
         : undefined;
 
       const rule = screenRule ?? zoneRule;
+
       if (!rule) continue;
 
-      total +=
-        rule.basePrice *
-        rule.durationMultiplier *
-        rule.frequencyMultiplier *
-        rule.zoneMultiplier *
-        numberOfDays;
+      total += calculateScreenCampaignPrice(
+        rule,
+        numberOfDays,
+        form.spotDuration,
+        form.frequencyPerLoop,
+      );
     }
 
-    return Math.round(total * 100) / 100;
-  }, [options, selectedScreens, numberOfDays]);
+    return Math.round(total);
+  }, [
+    options,
+    selectedScreens,
+    numberOfDays,
+    form.spotDuration,
+    form.frequencyPerLoop,
+  ]);
 
   const screensWithoutPricing = useMemo(() => {
     if (!options) return [];
 
     return selectedScreens.filter((screenId) => {
-      const screen = options.screens.find((item) => item.id === screenId);
+      const screen = options.screens.find(
+        (item) => item.id === screenId,
+      );
+
       if (!screen) return true;
 
       const screenRule = options.pricingRules.find(
@@ -411,6 +432,7 @@ export default function NewCampaignPage() {
 
     const nativeEvent = event.nativeEvent as SubmitEvent;
     const submitter = nativeEvent.submitter as HTMLButtonElement | null;
+
     const intent: SubmitIntent =
       submitter?.value === "DRAFT" ? "DRAFT" : "SUBMIT";
 
@@ -446,7 +468,9 @@ export default function NewCampaignPage() {
       }
 
       if (selectedMedia.length === 0) {
-        throw new Error("Veuillez sélectionner au moins un média approuvé.");
+        throw new Error(
+          "Veuillez sélectionner au moins un média approuvé.",
+        );
       }
 
       if (screensWithoutPricing.length > 0) {
@@ -546,8 +570,8 @@ export default function NewCampaignPage() {
           Créer une campagne
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500 sm:text-base">
-          Renseigne les informations, choisis des écrans et des médias, puis
-          vérifie le résumé avant de créer la campagne.
+          Renseigne les informations, choisis des écrans et des médias,
+          puis vérifie le résumé avant de créer la campagne.
         </p>
       </header>
 
@@ -665,7 +689,9 @@ export default function NewCampaignPage() {
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5">
-              <h2 className="text-lg font-semibold text-slate-900">Période</h2>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Période
+              </h2>
               <p className="mt-1 text-sm text-slate-500">
                 Choisis quand la campagne sera diffusée.
               </p>
@@ -776,6 +802,7 @@ export default function NewCampaignPage() {
                   const selected = selectedScreens.includes(screen.id);
                   const screenAvailability =
                     currentAvailability[screen.id];
+
                   const insufficient =
                     selected &&
                     screenAvailability !== undefined &&
@@ -852,8 +879,8 @@ export default function NewCampaignPage() {
                                 </p>
                                 <p className="mt-1 text-slate-600">
                                   Cette campagne : {form.spotDuration} s ×{" "}
-                                  {form.frequencyPerLoop} = {requestedSeconds} s
-                                  par boucle
+                                  {form.frequencyPerLoop} ={" "}
+                                  {requestedSeconds} s par boucle
                                 </p>
 
                                 {insufficient ? (
@@ -886,7 +913,9 @@ export default function NewCampaignPage() {
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">Médias</h2>
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Médias
+                </h2>
                 <p className="mt-1 text-sm text-slate-500">
                   Seuls tes médias approuvés sont disponibles.
                 </p>
@@ -959,7 +988,8 @@ export default function NewCampaignPage() {
                 Paramètres de diffusion
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Définis la durée et la fréquence du spot.
+                Le tarif standard correspond à un spot de 10 secondes,
+                diffusé une fois par boucle.
               </p>
             </div>
 
@@ -1030,7 +1060,8 @@ export default function NewCampaignPage() {
                   {formatPrice(estimatedPrice)}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Le prix apparaît après sélection d’écrans et de dates valides.
+                  Le prix varie selon les écrans, la durée, la fréquence et
+                  la durée de l’engagement.
                 </p>
               </div>
 
@@ -1040,18 +1071,21 @@ export default function NewCampaignPage() {
                   {selectedScreens.length > 1 ? "s" : ""}
                 </div>
                 <div>
-                  {numberOfDays} jour{numberOfDays > 1 ? "s" : ""}
+                  {numberOfDays} jour
+                  {numberOfDays > 1 ? "s" : ""}
                 </div>
                 <div>
                   {form.spotDuration} secondes • {form.frequencyPerLoop}{" "}
-                  diffusion{form.frequencyPerLoop > 1 ? "s" : ""} par boucle
+                  diffusion
+                  {form.frequencyPerLoop > 1 ? "s" : ""} par boucle
                 </div>
               </div>
             </div>
 
             {screensWithoutPricing.length > 0 && (
               <p className="mt-3 rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-medium text-rose-700">
-                Certains écrans sélectionnés n’ont pas de tarification active.
+                Certains écrans sélectionnés n’ont pas de tarification
+                active.
               </p>
             )}
 
@@ -1060,8 +1094,8 @@ export default function NewCampaignPage() {
                 role="alert"
                 className="mt-3 rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-medium text-rose-700"
               >
-                La campagne dépasse la capacité disponible sur un ou plusieurs
-                écrans. Réduis la durée ou la fréquence.
+                La campagne dépasse la capacité disponible sur un ou
+                plusieurs écrans. Réduis la durée ou la fréquence.
               </p>
             )}
           </section>
